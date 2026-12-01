@@ -8277,8 +8277,8 @@ def _setf_vista_pendientes_generales():
       box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
       box-sizing:border-box!important;
     }
-    /* Los dos paneles parten de la misma altura y fluyen con su contenido.
-       No se fuerzan 540 px vacíos cuando solo existe un expediente. */
+    /* Las columnas comienzan alineadas y ninguna hereda altura fija.
+       El bloque inferior se coloca debajo de ambas columnas. */
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_panel_directorio"]) {
       align-items:stretch!important;gap:16px!important;
@@ -8289,19 +8289,17 @@ def _setf_vista_pendientes_generales():
       display:flex!important;flex-direction:column!important;min-width:0!important;
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
-      [class*="st-key-setf_mesa_panel_directorio"] {
-      min-width:0!important;height:100%!important;min-height:0!important;
-    }
+      [class*="st-key-setf_mesa_panel_directorio"],
     .stMainBlockContainer:has(.setf-mesa-hero)
       [class*="st-key-setf_mesa_panel_detalle"] {
-      min-width:0!important;height:100%!important;min-height:0!important;
+      min-width:0!important;min-height:0!important;height:auto!important;
     }
     /* Cinco fichas como máximo por página; el scroll es interno al directorio.
        Diez expedientes ocupan dos páginas, sin empujar los controles de carga. */
     [class*="st-key-setf_mesa_lista_expedientes"] {
-      max-height:365px!important;overflow-y:auto!important;overflow-x:hidden!important;
+      max-height:342px!important;overflow-y:auto!important;overflow-x:hidden!important;
       border:1px solid #e2e9ee!important;background:#fbfdff!important;
-      border-radius:12px!important;padding:5px 8px!important;
+      border-radius:12px!important;padding:7px!important;
       scrollbar-color:#bdceda #f7fafc!important;
       scrollbar-width:thin!important;
     }
@@ -8332,28 +8330,43 @@ def _setf_vista_pendientes_generales():
     .setf-mesa-det-hero .id {color:#c4e1f0;font-size:11.5px;margin-top:7px;overflow-wrap:anywhere;}
     .setf-mesa-det-hero .estado {display:inline-block;margin-top:9px;background:#f5e7ca;color:#715222;
       font-size:11px;font-weight:800;padding:4px 10px;border-radius:30px;}
-    .setf-mesa-det-meta {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;
-      border-radius:11px;background:#f4f7fa;padding:13px;margin:0 0 12px;}
+    .setf-mesa-det-meta {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:11px 20px;border-radius:11px;background:#f4f7fa;
+      padding:15px 17px;margin:0 0 14px;}
     .setf-mesa-det-meta .titulo {font-size:10px;color:#677f8e;font-weight:750;margin-bottom:4px;}
     .setf-mesa-det-meta .valor {font-size:12px;color:#213d50;font-weight:700;overflow-wrap:anywhere;}
-    /* Dos tarjetas superiores con la misma anchura y altura de referencia.
-       La carga es una sección COMPLETA en la fila inferior, no media columna. */
+    /* El Word queda en el panel de detalle. Entrega e historial forman
+       una fila nueva completa, independiente de los filtros y del directorio. */
     [class*="st-key-setf_mesa_docpanel_"] {
       background:#fff!important;border:1px solid #dce5ec!important;
       border-radius:12px!important;padding:15px!important;box-sizing:border-box!important;
     }
-    [class*="st-key-setf_mesa_docpanel_word"],
-    [class*="st-key-setf_mesa_docpanel_historial"] {
-      min-height:230px!important;min-width:0!important;
+    [class*="st-key-setf_mesa_docpanel_word"] {
+      min-height:120px!important;min-width:0!important;
     }
     [class*="st-key-setf_mesa_docpanel_historial"] {
-      max-height:300px!important;overflow-y:auto!important;overflow-x:hidden!important;
+      min-height:0!important;min-width:0!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_historial"] {
+      max-height:365px!important;overflow-y:auto!important;overflow-x:hidden!important;
       scrollbar-width:thin!important;scrollbar-color:#bdceda #f7fafc!important;
     }
     [class*="st-key-setf_mesa_docpanel_carga"] {
-      min-height:0!important;margin-top:12px!important;
+      min-height:0!important;margin-top:0!important;
       border-style:dashed!important;border-color:#a8c8de!important;
       background:linear-gradient(180deg,#ffffff,#f9fcfe)!important;
+    }
+    .setf-mesa-bottom-title {font-size:11px;letter-spacing:1.7px;font-weight:850;
+      color:#8a6844;border-left:3px solid #c59b5d;padding:4px 12px;
+      margin:18px 0 12px;}
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_carga"]) {
+      gap:16px!important;align-items:stretch!important;
+    }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_carga"])
+      > :is([data-testid="stColumn"],[data-testid="column"]) {
+      min-width:0!important;display:flex!important;flex-direction:column!important;
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_word"]) {
@@ -8376,8 +8389,8 @@ def _setf_vista_pendientes_generales():
       color:#607888;font-size:12px;line-height:1.5;background:#fbfcfd;}
     [class*="st-key-setf_mesa_hist_item_"] {padding:8px 0!important;border-bottom:1px solid #edf0f4!important;}
     [class*="st-key-setf_mesa_hist_item_"] button {font-size:11px!important;min-height:30px!important;}
-    [class*="st-key-setf_mesa_panel_detalle"] [data-testid="stFileUploader"] {border-radius:10px!important;}
-    [class*="st-key-setf_mesa_panel_detalle"] [data-testid="stFormSubmitButton"] button {
+    [class*="st-key-setf_mesa_docpanel_carga"] [data-testid="stFileUploader"] {border-radius:10px!important;}
+    [class*="st-key-setf_mesa_docpanel_carga"] [data-testid="stFormSubmitButton"] button {
       background:#0e4867!important;border-color:#0e4867!important;color:#fff!important;
       font-size:12px!important;border-radius:9px!important;min-height:38px!important;}
     @media(max-width:1280px) {
@@ -8432,7 +8445,7 @@ def _setf_vista_pendientes_generales():
         valor = str(valor).strip()
         return valor or predeterminado
 
-    directorio_col, expediente_col = st.columns([1.03, 1.97], gap="medium", vertical_alignment="top")
+    directorio_col, expediente_col = st.columns([1.16, 1.84], gap="medium", vertical_alignment="top")
     with directorio_col:
         with st.container(key="setf_mesa_panel_directorio"):
             st.markdown(
@@ -8574,45 +8587,48 @@ def _setf_vista_pendientes_generales():
                     for k, v in metadatos
                 ) + '</div>', unsafe_allow_html=True,
             )
-            # Fila 1: Word e historial en dos paneles del mismo ancho.
-            documento_col, historial_col = st.columns(2, gap="small", vertical_alignment="top")
-            with documento_col:
-                with st.container(key="setf_mesa_docpanel_word"):
-                    st.markdown(
-                        '<div class="setf-mesa-caja-titulo"><span>▣</span>'
-                        '<b>Último documento Word enviado</b></div>', unsafe_allow_html=True,
-                    )
-                    if not word_disponible:
-                        st.caption("Información Word temporalmente no disponible.")
-                    elif ultimo:
-                        st.caption(
-                            "Archivo: " + Path(str(ultimo.get("Nombre") or "oficio.docx")).name
-                            + " · Versión " + str(ultimo.get("Version") or "—")
-                        )
-                        drive_id = str(ultimo.get("Drive ID") or "").strip()
-                        if re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
-                            st.link_button(
-                                "Ver documento en Drive ↗",
-                                f"https://drive.google.com/file/d/{drive_id}/view",
-                                use_container_width=True,
-                            )
-                    if word_disponible:
-                        _setf_documento_compartido(
-                            folio, numero, borradores, token, mostrar_titulo=False,
-                        )
-                    st.caption("El Word oficial y las autorizaciones conservan su proceso de revisión.")
-            with historial_col:
-                with st.container(key="setf_mesa_docpanel_historial"):
-                    _setf_panel_entrega_mesa(
-                        folio, numero, responsable, token,
-                        seccion="historial", recientes=recientes,
-                    )
-            # Fila 2: formulario a todo el ancho del detalle. Evita dejar un
-            # hueco vacío debajo del historial y facilita subir archivos.
-            with st.container(key="setf_mesa_docpanel_carga"):
-                _setf_panel_entrega_mesa(
-                    folio, numero, responsable, token, seccion="carga",
+            # Parte superior: únicamente identificación y documento oficial.
+            # No forzamos el historial ni el formulario dentro de este panel.
+            with st.container(key="setf_mesa_docpanel_word"):
+                st.markdown(
+                    '<div class="setf-mesa-caja-titulo"><span>▣</span>'
+                    '<b>Último documento Word enviado</b></div>', unsafe_allow_html=True,
                 )
+                if not word_disponible:
+                    st.caption("Información Word temporalmente no disponible.")
+                elif ultimo:
+                    st.caption(
+                        "Archivo: " + Path(str(ultimo.get("Nombre") or "oficio.docx")).name
+                        + " · Versión " + str(ultimo.get("Version") or "—")
+                    )
+                    drive_id = str(ultimo.get("Drive ID") or "").strip()
+                    if re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+                        st.link_button(
+                            "Ver documento en Drive ↗",
+                            f"https://drive.google.com/file/d/{drive_id}/view",
+                            use_container_width=True,
+                        )
+                if word_disponible:
+                    _setf_documento_compartido(
+                        folio, numero, borradores, token, mostrar_titulo=False,
+                    )
+                st.caption("Las versiones oficiales y autorizaciones conservan su proceso de revisión.")
+
+    # Zona secundaria a todo el ancho: misma altura de arranque y dos tarjetas
+    # independientes. Con 1, 10 o 50 expedientes mantiene un flujo predecible.
+    st.markdown('<div class="setf-mesa-bottom-title">ENTREGAS Y DOCUMENTOS COMPARTIDOS</div>',
+                unsafe_allow_html=True)
+    carga_col, historial_col = st.columns([1.2, 0.8], gap="medium", vertical_alignment="top")
+    with carga_col:
+        with st.container(key="setf_mesa_docpanel_carga"):
+            _setf_panel_entrega_mesa(
+                folio, numero, responsable, token, seccion="carga",
+            )
+    with historial_col:
+        with st.container(key="setf_mesa_docpanel_historial"):
+            _setf_panel_entrega_mesa(
+                folio, numero, responsable, token, seccion="historial", recientes=recientes,
+            )
 
 
 def mostrar_mis_pendientes():
