@@ -8261,11 +8261,28 @@ def _setf_vista_pendientes_generales():
       background:#ffffff!important;border:1px solid #dbe4eb!important;
       padding:16px!important;border-radius:15px!important;
       box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
+      box-sizing:border-box!important;
     }
     [class*="st-key-setf_mesa_panel_detalle"] {
       background:#ffffff!important;border:1px solid #dbe4eb!important;
       padding:12px!important;border-radius:15px!important;
       box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
+      box-sizing:border-box!important;
+    }
+    /* Igualar la altura exterior del directorio y la ficha sin alterar su contenido.
+       Los controles reales siguen siendo nativos de Streamlit. */
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_panel_directorio"]) {
+      align-items:stretch!important;
+    }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_panel_directorio"])
+      > :is([data-testid="stColumn"],[data-testid="column"]) {
+      display:flex!important;flex-direction:column!important;min-width:0!important;
+    }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [class*="st-key-setf_mesa_panel_directorio"] {
+      height:100%!important;min-height:540px!important;
     }
     .setf-mesa-dir-title {display:flex;align-items:center;justify-content:space-between;
       gap:8px;color:#16364e;font-weight:800;font-size:18px;margin:2px 0 13px;}
@@ -8294,8 +8311,33 @@ def _setf_vista_pendientes_generales():
       border-radius:11px;background:#f4f7fa;padding:13px;margin:0 0 12px;}
     .setf-mesa-det-meta .titulo {font-size:10px;color:#677f8e;font-weight:750;margin-bottom:4px;}
     .setf-mesa-det-meta .valor {font-size:12px;color:#213d50;font-weight:700;overflow-wrap:anywhere;}
-    [class*="st-key-setf_mesa_docpanel_"] {background:#fff!important;border:1px solid #dce5ec!important;
-      border-radius:12px!important;padding:12px!important;min-height:235px!important;}
+    /* Dos tarjetas superiores con la misma anchura y altura de referencia.
+       La carga es una sección COMPLETA en la fila inferior, no media columna. */
+    [class*="st-key-setf_mesa_docpanel_"] {
+      background:#fff!important;border:1px solid #dce5ec!important;
+      border-radius:12px!important;padding:15px!important;box-sizing:border-box!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_word"],
+    [class*="st-key-setf_mesa_docpanel_historial"] {
+      min-height:230px!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_carga"] {
+      min-height:0!important;margin-top:12px!important;
+      border-style:dashed!important;border-color:#a8c8de!important;
+      background:linear-gradient(180deg,#ffffff,#f9fcfe)!important;
+    }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_word"]) {
+      align-items:stretch!important;
+    }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_word"])
+      > :is([data-testid="stColumn"],[data-testid="column"]) {
+      min-width:0!important;display:flex!important;flex-direction:column!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_carga"] [data-testid="stFileUploader"] {
+      width:100%!important;
+    }
     .setf-mesa-caja-titulo {font-size:14px;font-weight:820;color:#1b3b51;display:flex;
       align-items:center;gap:9px;margin:1px 0 7px;}
     .setf-mesa-caja-titulo span {font-size:19px;color:#2a718d;}
@@ -8312,6 +8354,12 @@ def _setf_vista_pendientes_generales():
     @media(max-width:1080px) {
       .setf-mesa-det-meta {grid-template-columns:repeat(2,minmax(0,1fr));}
       .setf-mesa-hero h2 {font-size:23px!important;}
+    }
+    @media(max-width:760px) {
+      .stMainBlockContainer:has(.setf-mesa-hero)
+        [class*="st-key-setf_mesa_panel_directorio"] {height:auto!important;min-height:0!important;}
+      [class*="st-key-setf_mesa_docpanel_word"],
+      [class*="st-key-setf_mesa_docpanel_historial"] {min-height:0!important;}
     }
     </style>""", unsafe_allow_html=True)
 
@@ -8481,7 +8529,8 @@ def _setf_vista_pendientes_generales():
                     for k, v in metadatos
                 ) + '</div>', unsafe_allow_html=True,
             )
-            documento_col, historial_col = st.columns([1.05, 0.95], gap="small", vertical_alignment="top")
+            # Fila 1: Word e historial en dos paneles del mismo ancho.
+            documento_col, historial_col = st.columns(2, gap="small", vertical_alignment="top")
             with documento_col:
                 with st.container(key="setf_mesa_docpanel_word"):
                     st.markdown(
@@ -8507,16 +8556,18 @@ def _setf_vista_pendientes_generales():
                             folio, numero, borradores, token, mostrar_titulo=False,
                         )
                     st.caption("El Word oficial y las autorizaciones conservan su proceso de revisión.")
-                with st.container(key="setf_mesa_docpanel_carga"):
-                    _setf_panel_entrega_mesa(
-                        folio, numero, responsable, token, seccion="carga",
-                    )
             with historial_col:
                 with st.container(key="setf_mesa_docpanel_historial"):
                     _setf_panel_entrega_mesa(
                         folio, numero, responsable, token,
                         seccion="historial", recientes=recientes,
                     )
+            # Fila 2: formulario a todo el ancho del detalle. Evita dejar un
+            # hueco vacío debajo del historial y facilita subir archivos.
+            with st.container(key="setf_mesa_docpanel_carga"):
+                _setf_panel_entrega_mesa(
+                    folio, numero, responsable, token, seccion="carga",
+                )
 
 
 def mostrar_mis_pendientes():
