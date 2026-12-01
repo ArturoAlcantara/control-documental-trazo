@@ -7983,6 +7983,226 @@ def _setf_boton_descarga_word_firma(folio, numero, word, token, *, en_dialogo=Fa
             )
 
 
+# =========================================================
+# SETF · ENTREGAS COMPARTIDAS DE LA MESA
+# Todos los integrantes de SETF pueden entregar archivos en un expediente
+# activo. No se altera BORRADORES, OFICIOS ni el dictamen de la Tte. Alondra.
+# Se utiliza EVENTOS_BORRADORES, que ya dispone de usuario y fecha.
+# =========================================================
+
+_SETf_ESTADOS_ENTREGA_MESA = frozenset({
+    "En elaboración", "En correcciones", "En revisión",
+    "Autorizado para firma", "En firma", "Recaído",
+})
+_SETf_EVENTO_ENTREGA_MESA = "Entrega compartida SETF"
+
+
+def _setf_comprobar_entrega_mesa(folio, numero):
+    """Valida en el servidor sesión, área SETF y expediente ACTIVO actual.
+
+    No comprueba responsable ni rol: cualquier integrante de SETF puede suplir
+    a otro. La autorización sigue reservada a la Tte. Alondra.
+    """
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Solo los integrantes de SETF pueden entregar archivos en esta mesa.")
+    folio = str(folio or "").strip()
+    numero = str(numero or "").strip()
+    if not folio or not numero:
+        raise ValueError("El expediente necesita folio y número de oficio para recibir una entrega.")
+    # Una lectura FRESCA al guardar; la tabla visible puede estar cacheada.
+    registros = conectar_google_sheets_por_area("setf").get_all_records()
+    coincidencias = [r for r in registros
+                     if str(r.get("Folio", "")).strip() == folio
+                     and str(r.get("No. de oficio", "")).strip() == numero]
+    if len(coincidencias) != 1:
+        raise ValueError("El expediente dejó de existir o no tiene identificación única en SETF.")
+    estado = str(coincidencias[0].get("Estatus", "")).strip()
+    if estado not in _SETf_ESTADOS_ENTREGA_MESA:
+        raise ValueError("Solo se admiten entregas en expedientes activos. "
+                         "Actualiza la página para consultar el estado actual.")
+    return coincidencias[0]
+
+
+def _setf_subir_entrega_mesa(folio, numero, archivo):
+    """Sube Word/PDF nuevo a la carpeta del expediente y anota quién lo subió.
+
+    Es una entrega complementaria, no un dictamen ni una nueva versión
+    'autorizada' de BORRADORES. Nunca cambia el responsable del oficio.
+    """
+    import uuid
+
+    _setf_comprobar_entrega_mesa(folio, numero)
+    if archivo is None or not hasattr(archivo, "getvalue"):
+        raise ValueError("Selecciona un documento Word (.docx) o PDF (.pdf).")
+    original = Path(str(getattr(archivo, "name", "") or "")).name
+    extension = Path(original).suffix.lower()
+    if extension not in (".docx", ".pdf"):
+        raise ValueError("Solo se admiten archivos Word .docx o PDF .pdf.")
+    contenido = archivo.getvalue()
+    if not isinstance(contenido, bytes) or not contenido:
+        raise ValueError("El archivo está vacío o no pudo leerse.")
+    limite = (15 if extension == ".docx" else 40) * 1024 * 1024
+    if len(contenido) > limite:
+        raise ValueError(f"El archivo supera el máximo de {limite // (1024 * 1024)} MB.")
+    if extension == ".docx" and not contenido.startswith(b"PK"):
+        raise ValueError("El archivo no tiene la estructura inicial de un Word .docx válido.")
+    if extension == ".pdf" and not contenido.startswith(b"%PDF-"):
+        raise ValueError("El archivo no parece ser un PDF válido.")
+    mimetype = (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        if extension == ".docx" else "application/pdf"
+    )
+    nombre_seguro = re.sub(r"[^A-Za-z0-9._-]", "_", original)[:90]
+    fecha = datetime.now().astimezone()
+    nombre_drive = (
+        f"mesa_{fecha.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{nombre_seguro}"
+    )[:180]
+    carpeta = _drive_carpeta_expediente(str(folio).strip(), str(numero).strip())
+    sesion = _drive_sesion()
+    inicio = sesion.post(
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType": "resumable", "fields": "id,name,webViewLink",
+                "supportsAllDrives": "true"},
+        json={"name": nombre_drive, "parents": [carpeta], "mimeType": mimetype},
+        headers={"X-Upload-Content-Type": mimetype,
+                 "X-Upload-Content-Length": str(len(contenido))},
+        timeout=30,
+    )
+    if not inicio.ok:
+        _drive_json(inicio, "iniciar la entrega compartida")
+    url_subida = str(inicio.headers.get("Location") or "")
+    if not url_subida.startswith("https://www.googleapis.com/"):
+        raise RuntimeError("Google Drive no devolvió una dirección válida para la carga.")
+    fin = sesion.put(
+        url_subida, data=contenido,
+        headers={"Content-Type": mimetype, "Content-Length": str(len(contenido))},
+        timeout=120,
+    )
+    subido = _drive_json(fin, "guardar la entrega compartida")
+    drive_id = str(subido.get("id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+        raise RuntimeError("Drive no devolvió el identificador del documento cargado.")
+    url = str(subido.get("webViewLink") or f"https://drive.google.com/file/d/{drive_id}/view")
+    detalle = json.dumps({
+        "nombre": original,
+        "nombre_usuario": str(st.session_state.get("usuario_actual") or identificador_sesion()).strip(),
+        "drive_id": drive_id,
+        "url": url,
+        "formato": extension.lstrip("."),
+    }, ensure_ascii=False)
+    # Se registra el usuario autenticado y fecha automáticamente en
+    # EVENTOS_BORRADORES. No se modifica BORRADORES ni OFICIOS.
+    # Las entregas de apoyo son independientes de las versiones dictaminadas.
+    # Guardarlas con Version=0 evita consultar BORRADORES y deja claro que NO
+    # son aprobaciones ni cambios al Word oficial que revisa la Tte.
+    version_actual = 0
+    try:
+        _registrar_evento_borrador(folio, numero, version_actual,
+                                  _SETf_EVENTO_ENTREGA_MESA, detalle)
+    except Exception as error:
+        # Recuperación explícita: el archivo ya está en Drive y no debe
+        # volver a cargarse a ciegas si falló registrar la bitácora.
+        raise RuntimeError(
+            "El archivo se guardó en Drive, pero no se registró la entrega "
+            f"en Sheets. Conserva este enlace y evita subirlo otra vez: {url}. "
+            f"Detalle: {error}"
+        ) from error
+    return {"nombre": original, "url": url, "drive_id": drive_id,
+            "entregado_por": str(st.session_state.get("usuario_actual") or identificador_sesion()).strip(),
+            "fecha": fecha.isoformat(timespec="seconds")}
+
+
+def _setf_entregas_mesa_recientes(folio, numero, eventos, maximo=5):
+    """Muestra solo las últimas entregas; no exige un historial burocrático."""
+    recientes = []
+    for evento in reversed(eventos):
+        if (str(evento.get("Folio", "")).strip() != str(folio).strip() or
+            str(evento.get("No. de oficio", "")).strip() != str(numero).strip() or
+            str(evento.get("Accion", "")).strip() != _SETf_EVENTO_ENTREGA_MESA):
+            continue
+        try:
+            detalle = json.loads(str(evento.get("Detalle") or ""))
+            if not isinstance(detalle, dict):
+                continue
+        except (ValueError, TypeError):
+            continue
+        drive_id = str(detalle.get("drive_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+            continue
+        url = str(detalle.get("url") or "")
+        if not (url.startswith("https://drive.google.com/") or
+                url.startswith("https://docs.google.com/")):
+            url = f"https://drive.google.com/file/d/{drive_id}/view"
+        recientes.append({
+            "nombre": Path(str(detalle.get("nombre") or "Documento")).name,
+            "url": url,
+            "usuario": str(detalle.get("nombre_usuario") or evento.get("Usuario") or "Usuario SETF"),
+            "fecha": str(evento.get("Fecha") or ""),
+        })
+        if len(recientes) >= maximo:
+            break
+    return recientes
+
+
+def _setf_panel_entrega_mesa(folio, numero, responsable, token):
+    """Panel de colaboración en un expediente abierto del directorio SETF."""
+    if _area_activa_validada() != "setf":
+        return
+    st.markdown("**Entregas de la mesa**")
+    st.caption("Cualquier integrante de SETF puede adjuntar un Word o PDF, "
+               "aunque el responsable sea otra persona. La entrega se identifica "
+               "automáticamente y no autoriza ni reemplaza el documento en revisión.")
+    exito = st.session_state.get("setf_mesa_entrega_confirmada")
+    if isinstance(exito, dict) and (
+        exito.get("folio") == folio and exito.get("numero") == numero
+    ):
+        st.success("Entrega guardada en Drive por " + str(exito.get("usuario") or "usuario SETF") + ".")
+        st.session_state.pop("setf_mesa_entrega_confirmada", None)
+
+    with st.expander("＋ Agregar documento al expediente", expanded=False):
+        with st.form(key=f"setf_mesa_nueva_entrega_{token}", clear_on_submit=True):
+            archivo = st.file_uploader("Archivo Word (.docx) o PDF (.pdf)", type=["docx", "pdf"],
+                                       key=f"setf_mesa_entrega_archivo_{token}")
+            st.caption("Responsable asignado: " + str(responsable or "Sin asignar") +
+                       " · Entregará: " + str(st.session_state.get("usuario_actual") or identificador_sesion()) +
+                       " · Sin autorizaciones adicionales")
+            guardar = st.form_submit_button("Guardar entrega en Drive", type="primary",
+                                           use_container_width=True)
+        if guardar:
+            if archivo is None:
+                st.warning("Selecciona primero un documento Word o PDF.")
+            else:
+                try:
+                    with st.spinner("Guardando la entrega en el expediente..."):
+                        resultado = _setf_subir_entrega_mesa(folio, numero, archivo)
+                    st.session_state["setf_mesa_entrega_confirmada"] = {
+                        "folio": folio, "numero": numero,
+                        "usuario": resultado["entregado_por"],
+                    }
+                    st.rerun()
+                except Exception as error:
+                    st.error("No se pudo completar la entrega: " + str(error))
+
+    try:
+        eventos = _leer_registros_eventos_por_area("setf")
+        recientes = _setf_entregas_mesa_recientes(folio, numero, eventos)
+    except Exception as error:
+        st.caption("No se pudieron consultar las entregas recientes: " + _mensaje_error_sheets(error))
+        recientes = []
+    if recientes:
+        st.caption("Últimas entregas · Usuario y fecha registrados automáticamente")
+        for i, entrega in enumerate(recientes):
+            info, boton = st.columns([4, 1.15], gap="small", vertical_alignment="center")
+            with info:
+                st.markdown("**" + html.escape(entrega["nombre"]) + "**")
+                st.caption(entrega["usuario"] + " · " + entrega["fecha"])
+            with boton:
+                st.link_button("Abrir documento", entrega["url"], use_container_width=True)
+    else:
+        st.caption("Todavía no hay entregas compartidas registradas en este expediente.")
+
+
 def _setf_vista_pendientes_generales():
     """Directorio visual SETF en modo consulta, sin modificar permisos ni flujo documental."""
     exigir_sesion()
@@ -8076,7 +8296,7 @@ def _setf_vista_pendientes_generales():
         '<div class="setf-mesa-cabecera">'
         '<div class="eyebrow">SETF · SEGUIMIENTO COMPARTIDO</div>'
         '<h2>Pendientes de la mesa</h2>'
-        '<p>Consulta los oficios pendientes de SETF y descarga la última versión Word enviada oficialmente.</p>'
+        '<p>Consulta expedientes activos y entrega documentos en apoyo a cualquier integrante de SETF.</p>'
         '</div>', unsafe_allow_html=True
     )
 
@@ -8134,7 +8354,7 @@ def _setf_vista_pendientes_generales():
     total_filtrado = len(df)
     titulo_directorio.markdown(
         '<div class="setf-mesa-directorio"><strong>Directorio de expedientes</strong>'
-        f'<span class="contador">{total_filtrado} registro(s) · Solo lectura</span></div>',
+        f'<span class="contador">{total_filtrado} registro(s) · Entregas compartidas</span></div>',
         unsafe_allow_html=True,
     )
     if df.empty:
@@ -8225,8 +8445,10 @@ def _setf_vista_pendientes_generales():
                         'Último documento Word enviado</div>', unsafe_allow_html=True,
                     )
                     _setf_documento_compartido(folio, numero, borradores, token, mostrar_titulo=False)
-                    st.markdown('<div class="setf-mesa-readonly">Consulta y descarga. La revisión, edición y firma mantienen los permisos originales.</div>',
+                    st.markdown('<div class="setf-mesa-readonly">El Word enviado oficialmente y las autorizaciones mantienen su proceso original.</div>',
                                 unsafe_allow_html=True)
+                    st.divider()
+                    _setf_panel_entrega_mesa(folio, numero, responsable, token)
 
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
