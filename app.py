@@ -8141,10 +8141,163 @@ def _setf_subir_entrega_mesa(folio, numero, archivo_word, archivo_pdf):
             f"Word: {subidos['word']['url']} · PDF: {subidos['pdf']['url']}. "
             f"Detalle: {error}"
         ) from error
+    # La entrega nueva se ofrece automáticamente a la Tte. si el expediente
+    # puede iniciar una ronda de revisión. Si no, permanece en el historial.
+    try:
+        envio = _setf_enviar_entrega_mesa_a_tte(folio, numero, identificador)
+    except Exception as error:
+        envio = {"enviado_a_tte": False, "motivo_no_envio": str(error)}
     return {"word": subidos["word"], "pdf": subidos["pdf"],
             "entrega_id": identificador, "entregado_por": usuario,
-            "fecha": fecha.isoformat(timespec="seconds")}
+            "fecha": fecha.isoformat(timespec="seconds"), **envio}
 
+
+
+def _setf_enviar_entrega_mesa_a_tte(folio, numero, entrega_id):
+    """Vincula un par ya guardado al flujo oficial de revisión de SETF.
+
+    Cualquier integrante SETF puede ENTREGAR, nunca autorizar. Reutiliza los
+    archivos existentes en Drive: no los vuelve a subir ni pisa originales.
+    Se permite reintentar si BORRADORES ya se creó pero OFICIOS no se actualizó.
+    """
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Solo los integrantes de SETF pueden enviar a revisión de la Tte.")
+    entrega_id = str(entrega_id or "").strip()
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", entrega_id):
+        raise ValueError("Esta entrega no tiene un identificador válido. Conserva el historial.")
+
+    # Consulta fresca solo al ENVIAR; el evento identifica los Drive ID
+    # realmente entregados, no valores que el navegador pueda falsificar.
+    eventos = _hoja_eventos_borradores_por_area("setf").get_all_records()
+    parejas = []
+    for ev in eventos:
+        if (str(ev.get("Folio", "")).strip() != str(folio).strip() or
+            str(ev.get("No. de oficio", "")).strip() != str(numero).strip() or
+            str(ev.get("Accion", "")).strip() != _SETf_EVENTO_ENTREGA_MESA):
+            continue
+        try:
+            datos = json.loads(str(ev.get("Detalle") or ""))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(datos, dict) or datos.get("esquema") != "entrega_mesa_pareada_v1":
+            continue
+        parejas.append(datos)
+    matches = [p for p in parejas if p.get("entrega_id") == entrega_id]
+    if len(matches) != 1:
+        raise ValueError("No se encontró una entrega Word/PDF única en el historial.")
+    par = matches[0]
+    word, pdf = par.get("word"), par.get("pdf")
+    if not isinstance(word, dict) or not isinstance(pdf, dict):
+        raise ValueError("Para revisar se necesita un Word y PDF de la misma entrega.")
+    id_word = str(word.get("drive_id") or "").strip()
+    id_pdf = str(pdf.get("drive_id") or "").strip()
+    if not (re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word) and
+            re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_pdf) and id_word != id_pdf):
+        raise ValueError("Los archivos asociados a la entrega no tienen identificadores válidos.")
+
+    # Lecturas frescas de OFICIOS y BORRADORES: no usar caché en transiciones.
+    oficio = _setf_comprobar_entrega_mesa(folio, numero)
+    hoja_borradores = _hoja_borradores_por_area("setf")
+    valores = hoja_borradores.get_all_values()
+    if not valores or [str(v).strip() for v in valores[0]] != COLUMNAS_BORRADORES:
+        raise ValueError("La hoja BORRADORES tiene una estructura inesperada.")
+    anteriores = [r for r in valores[1:] if len(r) >= 10 and
+                  str(r[0]).strip() == str(folio).strip() and
+                  str(r[1]).strip() == str(numero).strip()]
+    anterior = max(anteriores, key=lambda r: int(r[3] or 0)) if anteriores else None
+    version = int(anterior[3] or 0) if anterior else 0
+    if anterior and str(anterior[5]).strip() == id_word:
+        # Recuperación idempotente tras interrupción: nunca crear una V duplicada.
+        if str(anterior[7]).strip() != ETAPA_TTE:
+            raise ValueError("La versión ya existe, pero no está marcada para revisión; revisa el expediente.")
+        version_actual = version
+        nueva_version = False
+    else:
+        estados_admitidos = {"En elaboración", "En correcciones", "Recaído"}
+        if str(oficio.get("Estatus") or "").strip() not in estados_admitidos:
+            raise ValueError(
+                "La entrega quedó guardada, pero este oficio ya tiene una revisión, "
+                "autorización o firma en curso. No se sustituyó la versión vigente."
+            )
+        if anterior and str(anterior[7]).strip() not in {
+                ETAPA_BORRADOR, ETAPA_ENVIADO, ETAPA_CORRECCIONES, ETAPA_RETORNO_FIRMA}:
+            raise ValueError("La versión oficial anterior todavía está en revisión o firma. "
+                             "No se ha reemplazado.")
+        if parejas and parejas[-1].get("entrega_id") != entrega_id:
+            raise ValueError("Hay una entrega más reciente. Selecciona la última para enviarla a revisión.")
+        version_actual = version + 1
+        if version_actual > 15:
+            raise ValueError("Se alcanzó el límite de 15 versiones oficiales. "
+                             "La entrega permanece guardada en el historial.")
+        nueva_version = True
+
+    # El visor oficial busca un nombre Vnn_ORIGINAL_REVISION_<hash>.pdf.
+    # Renombrar el PDF ya subido no cambia su ID, enlace ni contenido.
+    version_word = {"Version": version_actual, "Drive ID": id_word}
+    nombre_pdf_oficial = _nombre_pdf_original_revision(version_word)
+    pdf_en_drive = _buscar_pdf_original_revision(folio, numero, version_word, lectura_fresca=True)
+    if pdf_en_drive and str(pdf_en_drive.get("id") or "") != id_pdf:
+        raise ValueError("Ya hay otro PDF oficial para esta versión. No se reemplazó.")
+    if not pdf_en_drive:
+        respuesta = _drive_sesion().patch(
+            f"https://www.googleapis.com/drive/v3/files/{id_pdf}",
+            params={"supportsAllDrives": "true", "fields": "id,name"},
+            json={"name": nombre_pdf_oficial}, timeout=30,
+        )
+        renombrado = _drive_json(respuesta, "vincular PDF original a la revisión")
+        if str(renombrado.get("id") or "") != id_pdf:
+            raise RuntimeError("Drive no confirmó el PDF de la versión enviada.")
+        _consultar_pdf_original_revision_cache.clear()
+
+    if nueva_version:
+        hoja_borradores.append_row([
+            str(folio), str(numero), str(oficio.get("Responsable") or ""),
+            version_actual, Path(str(word.get("nombre") or "documento.docx")).name,
+            id_word, f"https://drive.google.com/file/d/{id_word}/view",
+            ETAPA_TTE, identificador_sesion(),
+            datetime.now().astimezone().isoformat(timespec="seconds"),
+        ], value_input_option="RAW")
+        _invalidar_cache_documental(borradores=True)
+
+    # Esta es una ENTREGA, nunca un dictamen. Se escribe exclusivamente
+    # Estatus=En revisión; no se alteran responsable ni otros campos.
+    hoja_oficios = conectar_google_sheets_por_area("setf")
+    filas = hoja_oficios.get_all_values()
+    encabezados = [str(c).strip() for c in filas[0]] if filas else []
+    obligatorias = {"Folio", "No. de oficio", "Estatus"}
+    if not obligatorias.issubset(encabezados):
+        raise ValueError("El Word se vinculó a revisión, pero faltan columnas en OFICIOS.")
+    def columna(fila, nombre):
+        i = encabezados.index(nombre)
+        return str(fila[i]).strip() if i < len(fila) else ""
+    matches_oficio = [(i, r) for i, r in enumerate(filas[1:], start=2)
+                      if columna(r, "Folio") == str(folio).strip() and
+                         columna(r, "No. de oficio") == str(numero).strip()]
+    if len(matches_oficio) != 1:
+        raise ValueError("No se encontró un único oficio para cambiar el estado a revisión.")
+    fila_i, oficio_actual = matches_oficio[0]
+    estado_actual = columna(oficio_actual, "Estatus")
+    if estado_actual not in {"En elaboración", "En correcciones", "Recaído", "En revisión"}:
+        raise ValueError("El estado del oficio cambió mientras se guardaba la entrega; "
+                         "no se sobrescribió una autorización o firma.")
+    if estado_actual != "En revisión":
+        from gspread.utils import rowcol_to_a1
+        hoja_oficios.batch_update([{
+            "range": rowcol_to_a1(fila_i, encabezados.index("Estatus") + 1),
+            "values": [["En revisión"]],
+        }], value_input_option="RAW")
+    _invalidar_cache_documental(oficios=True, borradores=True, eventos=True)
+    if nueva_version:
+        try:
+            _registrar_evento_borrador(folio, numero, version_actual, ETAPA_TTE,
+                f"Entrega compartida enviada a revisión · {entrega_id} · Word + PDF")
+        except Exception as error:
+            # El expediente y archivos están ya en revisión: informar sin
+            # revertirlos ni provocar que el usuario duplique la carga.
+            st.warning("La Tte. ya puede revisar los archivos, pero falló el evento "
+                       "de auditoría: " + _mensaje_error_sheets(error))
+    return {"enviado_a_tte": True, "version_revision": version_actual}
 
 def _setf_entregas_mesa_recientes(folio, numero, eventos, maximo=5):
     """Reconstruye versiones de mesa desde eventos; admite entregas antiguas individuales.
@@ -8187,6 +8340,7 @@ def _setf_entregas_mesa_recientes(folio, numero, eventos, maximo=5):
                 word = antiguo
         todas.append({
             "word": word, "pdf": pdf,
+            "word_drive_id": str((detalle.get("word") or {}).get("drive_id") or "") if isinstance(detalle.get("word"), dict) else "",
             "entrega_id": str(detalle.get("entrega_id") or ""),
             "usuario": str(detalle.get("nombre_usuario") or evento.get("Usuario") or "Usuario SETF"),
             "fecha": str(evento.get("Fecha") or ""),
@@ -8209,11 +8363,17 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
             '<div class="setf-mesa-caja-titulo"><span>☁</span><b>Entregar nueva versión · Word + PDF</b></div>',
             unsafe_allow_html=True,
         )
-        st.caption("Adjunta ambos formatos de la misma versión. Se conservarán todas las entregas anteriores. "
-                   "La entrega no autoriza ni reemplaza el Word oficial en revisión.")
+        st.caption("Adjunta Word y PDF de la misma versión. Al guardar se enviará a Por revisar "
+                   "si el expediente está listo para revisión. No se reemplazan versiones autorizadas.")
         exito = st.session_state.get("setf_mesa_entrega_confirmada")
         if isinstance(exito, dict) and exito.get("folio") == folio and exito.get("numero") == numero:
             st.success("Word y PDF guardados por " + str(exito.get("usuario") or "integrante SETF") + ".")
+            if exito.get("enviado_a_tte"):
+                st.success("Versión V" + str(exito.get("version_revision") or "") +
+                           " enviada a Por revisar de la Tte. Alondra.")
+            else:
+                st.warning("Los archivos están guardados, pero todavía no están en Por revisar. "
+                           + str(exito.get("motivo_no_envio") or "Consulta el historial para enviarlos."))
             st.session_state.pop("setf_mesa_entrega_confirmada", None)
         with st.form(key=f"setf_mesa_nueva_entrega_{token}", clear_on_submit=True):
             col_word, col_pdf = st.columns(2, gap="medium")
@@ -8234,7 +8394,7 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
                 + " · Responsable asignado: " + str(responsable or "Sin asignar")
             )
             guardar = st.form_submit_button(
-                "Guardar Word y PDF en Drive", type="primary", use_container_width=True,
+                "Guardar Word y PDF y enviar a revisión", type="primary", use_container_width=True,
             )
         if guardar:
             if archivo_word is None or archivo_pdf is None:
@@ -8246,6 +8406,9 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
                     st.session_state["setf_mesa_entrega_confirmada"] = {
                         "folio": folio, "numero": numero,
                         "usuario": resultado["entregado_por"],
+                        "enviado_a_tte": resultado.get("enviado_a_tte", False),
+                        "version_revision": resultado.get("version_revision"),
+                        "motivo_no_envio": resultado.get("motivo_no_envio", ""),
                     }
                     st.rerun()
                 except Exception as error:
@@ -8263,6 +8426,9 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
                 st.caption("No se pudieron consultar las entregas: " + _mensaje_error_sheets(error))
                 recientes = []
         if recientes:
+            if st.session_state.get("setf_mesa_envio_manual_exito") == (folio, numero):
+                st.success("Versión enviada a Por revisar de la Tte. Alondra.")
+                st.session_state.pop("setf_mesa_envio_manual_exito", None)
             for i, entrega in enumerate(recientes):
                 with st.container(key=f"setf_mesa_hist_item_{token}_{i}"):
                     identificador = f"V{int(entrega.get('version_mesa') or i + 1):02d}"
@@ -8288,6 +8454,32 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
                     elif word or pdf:
                         adjunto = word or pdf
                         st.link_button("Abrir archivo histórico ↗", adjunto["url"], use_container_width=True)
+                    # Recuperación de entregas V14.1: sin subir Word/PDF de nuevo.
+                    # Evita mostrar reenvío cuando la misma entrega ya está
+                    # registrada como una versión oficial en BORRADORES.
+                    if i == 0 and word and pdf and entrega.get("entrega_id"):
+                        enviado = False
+                        try:
+                            ya_oficiales = _leer_registros_borradores_por_area("setf")
+                            enviado = any(
+                                str(v.get("Folio", "")).strip() == str(folio).strip() and
+                                str(v.get("No. de oficio", "")).strip() == str(numero).strip() and
+                                str(v.get("Drive ID", "")).strip() == entrega.get("word_drive_id") and
+                                str(v.get("Etapa", "")).strip() == ETAPA_TTE
+                                for v in ya_oficiales
+                            )
+                        except Exception:
+                            pass
+                        if enviado:
+                            st.caption("✓ Enviada a la bandeja de revisión de la Tte. Alondra")
+                        elif st.button("Enviar este Word y PDF a revisión de la Tte. →",
+                                       key=f"setf_mesa_revisar_{token}_{i}", use_container_width=True):
+                            try:
+                                _setf_enviar_entrega_mesa_a_tte(folio, numero, entrega["entrega_id"])
+                                st.session_state["setf_mesa_envio_manual_exito"] = (folio, numero)
+                                st.rerun()
+                            except Exception as error:
+                                st.error("La entrega permanece guardada. No pudo enviarse a revisión: " + str(error))
         else:
             st.markdown(
                 '<div class="setf-mesa-entregas-vacio">Todavía no se han registrado entregas compartidas. '
