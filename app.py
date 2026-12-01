@@ -8024,42 +8024,47 @@ def _setf_comprobar_entrega_mesa(folio, numero):
     return coincidencias[0]
 
 
-def _setf_subir_entrega_mesa(folio, numero, archivo):
-    """Sube Word/PDF nuevo a la carpeta del expediente y anota quién lo subió.
+def _setf_validar_archivo_entrega_mesa(archivo, extension_esperada):
+    """Valida el archivo ANTES de guardar cualquier parte de la entrega doble."""
+    from zipfile import ZipFile, BadZipFile
+    from io import BytesIO
 
-    Es una entrega complementaria, no un dictamen ni una nueva versión
-    'autorizada' de BORRADORES. Nunca cambia el responsable del oficio.
-    """
-    import uuid
-
-    _setf_comprobar_entrega_mesa(folio, numero)
+    etiqueta = "Word (.docx)" if extension_esperada == ".docx" else "PDF (.pdf)"
     if archivo is None or not hasattr(archivo, "getvalue"):
-        raise ValueError("Selecciona un documento Word (.docx) o PDF (.pdf).")
-    original = Path(str(getattr(archivo, "name", "") or "")).name
-    extension = Path(original).suffix.lower()
-    if extension not in (".docx", ".pdf"):
-        raise ValueError("Solo se admiten archivos Word .docx o PDF .pdf.")
+        raise ValueError(f"Falta el archivo {etiqueta}; se necesitan Word y PDF de la misma versión.")
+    nombre = Path(str(getattr(archivo, "name", "") or "")).name
+    if not nombre or Path(nombre).suffix.lower() != extension_esperada:
+        raise ValueError(f"Selecciona un archivo {etiqueta} válido.")
     contenido = archivo.getvalue()
     if not isinstance(contenido, bytes) or not contenido:
-        raise ValueError("El archivo está vacío o no pudo leerse.")
-    limite = (15 if extension == ".docx" else 40) * 1024 * 1024
-    if len(contenido) > limite:
-        raise ValueError(f"El archivo supera el máximo de {limite // (1024 * 1024)} MB.")
-    if extension == ".docx" and not contenido.startswith(b"PK"):
-        raise ValueError("El archivo no tiene la estructura inicial de un Word .docx válido.")
-    if extension == ".pdf" and not contenido.startswith(b"%PDF-"):
-        raise ValueError("El archivo no parece ser un PDF válido.")
+        raise ValueError(f"El archivo {etiqueta} está vacío o no pudo leerse.")
+    maximo_mb = 15 if extension_esperada == ".docx" else 40
+    if len(contenido) > maximo_mb * 1024 * 1024:
+        raise ValueError(f"El archivo {etiqueta} supera el límite de {maximo_mb} MB.")
+    if extension_esperada == ".pdf":
+        if not contenido.startswith(b"%PDF-"):
+            raise ValueError("El PDF no tiene una cabecera válida. Expórtalo desde el Word original.")
+    else:
+        try:
+            with ZipFile(BytesIO(contenido), "r") as documento:
+                rutas = set(documento.namelist())
+                if "[Content_Types].xml" not in rutas or "word/document.xml" not in rutas:
+                    raise ValueError("El archivo .docx no tiene una estructura de Word válida.")
+        except (BadZipFile, OSError) as error:
+            raise ValueError("El documento seleccionado no es un Word .docx válido.") from error
     mimetype = (
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        if extension == ".docx" else "application/pdf"
+        if extension_esperada == ".docx" else "application/pdf"
     )
-    nombre_seguro = re.sub(r"[^A-Za-z0-9._-]", "_", original)[:90]
-    fecha = datetime.now().astimezone()
-    nombre_drive = (
-        f"mesa_{fecha.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{nombre_seguro}"
-    )[:180]
-    carpeta = _drive_carpeta_expediente(str(folio).strip(), str(numero).strip())
-    sesion = _drive_sesion()
+    return {"nombre": nombre, "contenido": contenido, "mimetype": mimetype}
+
+
+def _setf_subir_archivo_pareado_drive(sesion, carpeta, prefijo, tipo, archivo):
+    """Crea un archivo NUEVO en Drive; nunca actualiza ni sobrescribe otro."""
+    nombre_limpio = re.sub(r"[^A-Za-z0-9._-]", "_", archivo["nombre"])[:90]
+    nombre_drive = f"{prefijo}_{tipo}_{nombre_limpio}"[:180]
+    contenido = archivo["contenido"]
+    mimetype = archivo["mimetype"]
     inicio = sesion.post(
         "https://www.googleapis.com/upload/drive/v3/files",
         params={"uploadType": "resumable", "fields": "id,name,webViewLink",
@@ -8070,119 +8075,174 @@ def _setf_subir_entrega_mesa(folio, numero, archivo):
         timeout=30,
     )
     if not inicio.ok:
-        _drive_json(inicio, "iniciar la entrega compartida")
+        _drive_json(inicio, f"iniciar carga del archivo {tipo}")
     url_subida = str(inicio.headers.get("Location") or "")
     if not url_subida.startswith("https://www.googleapis.com/"):
-        raise RuntimeError("Google Drive no devolvió una dirección válida para la carga.")
+        raise RuntimeError(f"Google Drive no devolvió la dirección de carga del archivo {tipo}.")
     fin = sesion.put(
         url_subida, data=contenido,
         headers={"Content-Type": mimetype, "Content-Length": str(len(contenido))},
         timeout=120,
     )
-    subido = _drive_json(fin, "guardar la entrega compartida")
-    drive_id = str(subido.get("id") or "").strip()
+    resultado = _drive_json(fin, f"guardar archivo {tipo} de la entrega")
+    drive_id = str(resultado.get("id") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
-        raise RuntimeError("Drive no devolvió el identificador del documento cargado.")
-    url = str(subido.get("webViewLink") or f"https://drive.google.com/file/d/{drive_id}/view")
-    detalle = json.dumps({
-        "nombre": original,
-        "nombre_usuario": str(st.session_state.get("usuario_actual") or identificador_sesion()).strip(),
-        "drive_id": drive_id,
-        "url": url,
-        "formato": extension.lstrip("."),
-    }, ensure_ascii=False)
-    # Se registra el usuario autenticado y fecha automáticamente en
-    # EVENTOS_BORRADORES. No se modifica BORRADORES ni OFICIOS.
-    # Las entregas de apoyo son independientes de las versiones dictaminadas.
-    # Guardarlas con Version=0 evita consultar BORRADORES y deja claro que NO
-    # son aprobaciones ni cambios al Word oficial que revisa la Tte.
-    version_actual = 0
+        raise RuntimeError(f"Drive no devolvió un identificador válido para el {tipo}.")
+    return {"nombre": archivo["nombre"], "drive_id": drive_id,
+            "url": f"https://drive.google.com/file/d/{drive_id}/view"}
+
+
+def _setf_subir_entrega_mesa(folio, numero, archivo_word, archivo_pdf):
+    """Registra UN par Word/PDF como entrega compartida, sin autorizar versiones.
+
+    Ambas piezas se validan primero. Se crean archivos nuevos con el mismo ID
+    de entrega y se anota UN evento en EVENTOS_BORRADORES (Version=0).
+    BORRADORES y OFICIOS no se alteran. Los archivos anteriores se conservan.
+    """
+    import uuid
+
+    _setf_comprobar_entrega_mesa(folio, numero)
+    word = _setf_validar_archivo_entrega_mesa(archivo_word, ".docx")
+    pdf = _setf_validar_archivo_entrega_mesa(archivo_pdf, ".pdf")
+
+    fecha = datetime.now().astimezone()
+    identificador = uuid.uuid4().hex
+    prefijo = f"mesa_{fecha.strftime('%Y%m%d_%H%M%S')}_{identificador[:10]}"
+    carpeta = _drive_carpeta_expediente(str(folio).strip(), str(numero).strip())
+    sesion = _drive_sesion()
+    subidos = {}
     try:
-        _registrar_evento_borrador(folio, numero, version_actual,
-                                  _SETf_EVENTO_ENTREGA_MESA, detalle)
+        subidos["word"] = _setf_subir_archivo_pareado_drive(sesion, carpeta, prefijo, "word", word)
+        subidos["pdf"] = _setf_subir_archivo_pareado_drive(sesion, carpeta, prefijo, "pdf", pdf)
     except Exception as error:
-        # Recuperación explícita: el archivo ya está en Drive y no debe
-        # volver a cargarse a ciegas si falló registrar la bitácora.
+        # No insertar un evento incompleto. Conservar accesos de recuperación
+        # a archivos nuevos que Drive sí haya recibido.
+        recuperacion = " ".join(
+            f"{tipo.upper()}: {datos['url']}" for tipo, datos in subidos.items()
+        )
+        mensaje = "La entrega no se registró porque no se guardaron ambos archivos."
+        if recuperacion:
+            mensaje += " Archivo(s) que sí quedaron en Drive (no los vuelvas a subir a ciegas): " + recuperacion
+        raise RuntimeError(mensaje + f". Detalle: {error}") from error
+
+    # Entregas compartidas independientes de la numeración de versiones
+    # oficiales; evento único + identificador inmutable para cada par.
+    usuario = str(st.session_state.get("usuario_actual") or identificador_sesion()).strip()
+    detalle = json.dumps({
+        "esquema": "entrega_mesa_pareada_v1", "entrega_id": identificador,
+        "nombre_usuario": usuario, "word": subidos["word"], "pdf": subidos["pdf"],
+    }, ensure_ascii=False)
+    try:
+        _registrar_evento_borrador(folio, numero, 0, _SETf_EVENTO_ENTREGA_MESA, detalle)
+    except Exception as error:
         raise RuntimeError(
-            "El archivo se guardó en Drive, pero no se registró la entrega "
-            f"en Sheets. Conserva este enlace y evita subirlo otra vez: {url}. "
+            "Ambos archivos se guardaron en Drive, pero falló el registro en Sheets. "
+            "No repitas la entrega sin comprobar el expediente. "
+            f"Word: {subidos['word']['url']} · PDF: {subidos['pdf']['url']}. "
             f"Detalle: {error}"
         ) from error
-    return {"nombre": original, "url": url, "drive_id": drive_id,
-            "entregado_por": str(st.session_state.get("usuario_actual") or identificador_sesion()).strip(),
+    return {"word": subidos["word"], "pdf": subidos["pdf"],
+            "entrega_id": identificador, "entregado_por": usuario,
             "fecha": fecha.isoformat(timespec="seconds")}
 
 
 def _setf_entregas_mesa_recientes(folio, numero, eventos, maximo=5):
-    """Muestra solo las últimas entregas; no exige un historial burocrático."""
-    recientes = []
-    for evento in reversed(eventos):
+    """Reconstruye versiones de mesa desde eventos; admite entregas antiguas individuales.
+
+    El número mostrado es el orden del evento, no el Version de BORRADORES.
+    """
+    todas = []
+    for evento in eventos:
         if (str(evento.get("Folio", "")).strip() != str(folio).strip() or
             str(evento.get("No. de oficio", "")).strip() != str(numero).strip() or
             str(evento.get("Accion", "")).strip() != _SETf_EVENTO_ENTREGA_MESA):
             continue
         try:
             detalle = json.loads(str(evento.get("Detalle") or ""))
-            if not isinstance(detalle, dict):
-                continue
         except (ValueError, TypeError):
             continue
-        drive_id = str(detalle.get("drive_id") or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+        if not isinstance(detalle, dict):
             continue
-        url = str(detalle.get("url") or "")
-        if not (url.startswith("https://drive.google.com/") or
-                url.startswith("https://docs.google.com/")):
-            url = f"https://drive.google.com/file/d/{drive_id}/view"
-        recientes.append({
-            "nombre": Path(str(detalle.get("nombre") or "Documento")).name,
-            "url": url,
+
+        def enlace_valido(archivo):
+            if not isinstance(archivo, dict):
+                return None
+            drive_id = str(archivo.get("drive_id") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+                return None
+            return {"nombre": Path(str(archivo.get("nombre") or "Documento")).name,
+                    "url": f"https://drive.google.com/file/d/{drive_id}/view"}
+
+        word = enlace_valido(detalle.get("word"))
+        pdf = enlace_valido(detalle.get("pdf"))
+        antiguo = None
+        if not word and not pdf:
+            # Compatibilidad: V13.5 permitía un solo Word o PDF por evento.
+            antiguo = enlace_valido(detalle)
+            if not antiguo:
+                continue
+            if str(detalle.get("formato") or "").lower() == "pdf":
+                pdf = antiguo
+            else:
+                word = antiguo
+        todas.append({
+            "word": word, "pdf": pdf,
+            "entrega_id": str(detalle.get("entrega_id") or ""),
             "usuario": str(detalle.get("nombre_usuario") or evento.get("Usuario") or "Usuario SETF"),
             "fecha": str(evento.get("Fecha") or ""),
+            "individual": antiguo is not None,
         })
-        if len(recientes) >= maximo:
-            break
-    return recientes
+    # El orden de filas de Sheets define la secuencia, incluso si dos personas
+    # entregan casi al mismo instante. No afecta las 15 versiones oficiales.
+    for i, entrega in enumerate(todas, start=1):
+        entrega["version_mesa"] = i
+    limite = max(0, int(maximo))
+    return list(reversed(todas))[:limite]
 
 
 def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="completa", recientes=None):
-    """Entrega colaborativa SETF; puede dibujarse junto al historial sin nuevas consultas.
-
-    'carga' solo muestra el formulario, 'historial' solo las últimas entregas.
-    Las comprobaciones de permisos/expediente se ejecutan de nuevo AL GUARDAR.
-    """
+    """Formulario doble SETF e historial enlazado; sin consultas nuevas por render."""
     if _area_activa_validada() != "setf":
         return
     if seccion in ("completa", "carga"):
         st.markdown(
-            '<div class="setf-mesa-caja-titulo"><span>☁</span><b>Agregar documento al expediente</b></div>',
+            '<div class="setf-mesa-caja-titulo"><span>☁</span><b>Entregar nueva versión · Word + PDF</b></div>',
             unsafe_allow_html=True,
         )
-        st.caption("Cualquier integrante de SETF puede realizar una entrega; no autoriza ni reemplaza el Word en revisión.")
+        st.caption("Adjunta ambos formatos de la misma versión. Se conservarán todas las entregas anteriores. "
+                   "La entrega no autoriza ni reemplaza el Word oficial en revisión.")
         exito = st.session_state.get("setf_mesa_entrega_confirmada")
         if isinstance(exito, dict) and exito.get("folio") == folio and exito.get("numero") == numero:
-            st.success("Entrega guardada por " + str(exito.get("usuario") or "integrante SETF") + ".")
+            st.success("Word y PDF guardados por " + str(exito.get("usuario") or "integrante SETF") + ".")
             st.session_state.pop("setf_mesa_entrega_confirmada", None)
         with st.form(key=f"setf_mesa_nueva_entrega_{token}", clear_on_submit=True):
-            archivo = st.file_uploader(
-                "Archivo Word (.docx) o PDF (.pdf)", type=["docx", "pdf"],
-                key=f"setf_mesa_entrega_archivo_{token}",
-                help="Word: máximo 15 MB. PDF: máximo 40 MB.",
-            )
+            col_word, col_pdf = st.columns(2, gap="medium")
+            with col_word:
+                archivo_word = st.file_uploader(
+                    "Documento Word editable (.docx) *", type=["docx"],
+                    key=f"setf_mesa_entrega_word_{token}",
+                    help="Máximo 15 MB. Archivo editable de la versión que se entrega.",
+                )
+            with col_pdf:
+                archivo_pdf = st.file_uploader(
+                    "Documento PDF original (.pdf) *", type=["pdf"],
+                    key=f"setf_mesa_entrega_pdf_{token}",
+                    help="Máximo 40 MB. Exportado desde este mismo Word; no se convierte automáticamente.",
+                )
             st.caption(
                 "Entregará: " + str(st.session_state.get("usuario_actual") or identificador_sesion())
                 + " · Responsable asignado: " + str(responsable or "Sin asignar")
             )
             guardar = st.form_submit_button(
-                "Guardar entrega en Drive", type="primary", use_container_width=True,
+                "Guardar Word y PDF en Drive", type="primary", use_container_width=True,
             )
         if guardar:
-            if archivo is None:
-                st.warning("Selecciona primero un documento Word o PDF.")
+            if archivo_word is None or archivo_pdf is None:
+                st.warning("Para registrar una versión necesitas adjuntar tanto el Word como su PDF.")
             else:
                 try:
-                    with st.spinner("Guardando la entrega en el expediente..."):
-                        resultado = _setf_subir_entrega_mesa(folio, numero, archivo)
+                    with st.spinner("Guardando ambos archivos como una nueva entrega..."):
+                        resultado = _setf_subir_entrega_mesa(folio, numero, archivo_word, archivo_pdf)
                     st.session_state["setf_mesa_entrega_confirmada"] = {
                         "folio": folio, "numero": numero,
                         "usuario": resultado["entregado_por"],
@@ -8192,7 +8252,7 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
                     st.error("No se pudo completar la entrega: " + str(error))
     if seccion in ("completa", "historial"):
         st.markdown(
-            '<div class="setf-mesa-caja-titulo"><span>◷</span><b>Entregas al expediente</b></div>',
+            '<div class="setf-mesa-caja-titulo"><span>◷</span><b>Versiones entregadas a la mesa</b></div>',
             unsafe_allow_html=True,
         )
         if recientes is None:
@@ -8205,17 +8265,33 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="complet
         if recientes:
             for i, entrega in enumerate(recientes):
                 with st.container(key=f"setf_mesa_hist_item_{token}_{i}"):
+                    identificador = f"V{int(entrega.get('version_mesa') or i + 1):02d}"
+                    tipo = " · archivo individual anterior" if entrega.get("individual") else " · Word + PDF"
                     st.markdown(
-                        '<div class="setf-mesa-entrega-name">▣  ' + html.escape(entrega["nombre"]) + '</div>'
-                        '<div class="setf-mesa-entrega-meta">' + html.escape(entrega["usuario"])
-                        + ' · ' + html.escape(entrega["fecha"]) + '</div>',
-                        unsafe_allow_html=True,
+                        '<div class="setf-mesa-entrega-name">▣ Versión de mesa ' + identificador + tipo + '</div>'
+                        '<div class="setf-mesa-entrega-meta">'
+                        + html.escape(entrega["usuario"]) + ' · ' + html.escape(entrega["fecha"])
+                        + '</div>', unsafe_allow_html=True,
                     )
-                    st.link_button("Abrir documento ↗", entrega["url"], use_container_width=True)
+                    word = entrega.get("word")
+                    pdf = entrega.get("pdf")
+                    if word:
+                        st.caption("Word: " + word["nombre"])
+                    if pdf:
+                        st.caption("PDF: " + pdf["nombre"])
+                    if word and pdf:
+                        bot_word, bot_pdf = st.columns(2, gap="small")
+                        with bot_word:
+                            st.link_button("Abrir Word ↗", word["url"], use_container_width=True)
+                        with bot_pdf:
+                            st.link_button("Ver PDF ↗", pdf["url"], use_container_width=True)
+                    elif word or pdf:
+                        adjunto = word or pdf
+                        st.link_button("Abrir archivo histórico ↗", adjunto["url"], use_container_width=True)
         else:
             st.markdown(
                 '<div class="setf-mesa-entregas-vacio">Todavía no se han registrado entregas compartidas. '
-                'La primera aparecerá aquí con el nombre de quien la subió.</div>',
+                'La primera aparecerá aquí con sus archivos Word y PDF y el nombre de quien la subió.</div>',
                 unsafe_allow_html=True,
             )
 
