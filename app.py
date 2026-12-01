@@ -8145,30 +8145,37 @@ def _setf_entregas_mesa_recientes(folio, numero, eventos, maximo=5):
     return recientes
 
 
-def _setf_panel_entrega_mesa(folio, numero, responsable, token):
-    """Panel de colaboración en un expediente abierto del directorio SETF."""
+def _setf_panel_entrega_mesa(folio, numero, responsable, token, seccion="completa", recientes=None):
+    """Entrega colaborativa SETF; puede dibujarse junto al historial sin nuevas consultas.
+
+    'carga' solo muestra el formulario, 'historial' solo las últimas entregas.
+    Las comprobaciones de permisos/expediente se ejecutan de nuevo AL GUARDAR.
+    """
     if _area_activa_validada() != "setf":
         return
-    st.markdown("**Entregas de la mesa**")
-    st.caption("Cualquier integrante de SETF puede adjuntar un Word o PDF, "
-               "aunque el responsable sea otra persona. La entrega se identifica "
-               "automáticamente y no autoriza ni reemplaza el documento en revisión.")
-    exito = st.session_state.get("setf_mesa_entrega_confirmada")
-    if isinstance(exito, dict) and (
-        exito.get("folio") == folio and exito.get("numero") == numero
-    ):
-        st.success("Entrega guardada en Drive por " + str(exito.get("usuario") or "usuario SETF") + ".")
-        st.session_state.pop("setf_mesa_entrega_confirmada", None)
-
-    with st.expander("＋ Agregar documento al expediente", expanded=False):
+    if seccion in ("completa", "carga"):
+        st.markdown(
+            '<div class="setf-mesa-caja-titulo"><span>☁</span><b>Agregar documento al expediente</b></div>',
+            unsafe_allow_html=True,
+        )
+        st.caption("Cualquier integrante de SETF puede realizar una entrega; no autoriza ni reemplaza el Word en revisión.")
+        exito = st.session_state.get("setf_mesa_entrega_confirmada")
+        if isinstance(exito, dict) and exito.get("folio") == folio and exito.get("numero") == numero:
+            st.success("Entrega guardada por " + str(exito.get("usuario") or "integrante SETF") + ".")
+            st.session_state.pop("setf_mesa_entrega_confirmada", None)
         with st.form(key=f"setf_mesa_nueva_entrega_{token}", clear_on_submit=True):
-            archivo = st.file_uploader("Archivo Word (.docx) o PDF (.pdf)", type=["docx", "pdf"],
-                                       key=f"setf_mesa_entrega_archivo_{token}")
-            st.caption("Responsable asignado: " + str(responsable or "Sin asignar") +
-                       " · Entregará: " + str(st.session_state.get("usuario_actual") or identificador_sesion()) +
-                       " · Sin autorizaciones adicionales")
-            guardar = st.form_submit_button("Guardar entrega en Drive", type="primary",
-                                           use_container_width=True)
+            archivo = st.file_uploader(
+                "Archivo Word (.docx) o PDF (.pdf)", type=["docx", "pdf"],
+                key=f"setf_mesa_entrega_archivo_{token}",
+                help="Word: máximo 15 MB. PDF: máximo 40 MB.",
+            )
+            st.caption(
+                "Entregará: " + str(st.session_state.get("usuario_actual") or identificador_sesion())
+                + " · Responsable asignado: " + str(responsable or "Sin asignar")
+            )
+            guardar = st.form_submit_button(
+                "Guardar entrega en Drive", type="primary", use_container_width=True,
+            )
         if guardar:
             if archivo is None:
                 st.warning("Selecciona primero un documento Word o PDF.")
@@ -8183,123 +8190,138 @@ def _setf_panel_entrega_mesa(folio, numero, responsable, token):
                     st.rerun()
                 except Exception as error:
                     st.error("No se pudo completar la entrega: " + str(error))
-
-    try:
-        eventos = _leer_registros_eventos_por_area("setf")
-        recientes = _setf_entregas_mesa_recientes(folio, numero, eventos)
-    except Exception as error:
-        st.caption("No se pudieron consultar las entregas recientes: " + _mensaje_error_sheets(error))
-        recientes = []
-    if recientes:
-        st.caption("Últimas entregas · Usuario y fecha registrados automáticamente")
-        for i, entrega in enumerate(recientes):
-            info, boton = st.columns([4, 1.15], gap="small", vertical_alignment="center")
-            with info:
-                st.markdown("**" + html.escape(entrega["nombre"]) + "**")
-                st.caption(entrega["usuario"] + " · " + entrega["fecha"])
-            with boton:
-                st.link_button("Abrir documento", entrega["url"], use_container_width=True)
-    else:
-        st.caption("Todavía no hay entregas compartidas registradas en este expediente.")
+    if seccion in ("completa", "historial"):
+        st.markdown(
+            '<div class="setf-mesa-caja-titulo"><span>◷</span><b>Entregas al expediente</b></div>',
+            unsafe_allow_html=True,
+        )
+        if recientes is None:
+            try:
+                eventos = _leer_registros_eventos_por_area("setf")
+                recientes = _setf_entregas_mesa_recientes(folio, numero, eventos)
+            except Exception as error:
+                st.caption("No se pudieron consultar las entregas: " + _mensaje_error_sheets(error))
+                recientes = []
+        if recientes:
+            for i, entrega in enumerate(recientes):
+                with st.container(key=f"setf_mesa_hist_item_{token}_{i}"):
+                    st.markdown(
+                        '<div class="setf-mesa-entrega-name">▣  ' + html.escape(entrega["nombre"]) + '</div>'
+                        '<div class="setf-mesa-entrega-meta">' + html.escape(entrega["usuario"])
+                        + ' · ' + html.escape(entrega["fecha"]) + '</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.link_button("Abrir documento ↗", entrega["url"], use_container_width=True)
+        else:
+            st.markdown(
+                '<div class="setf-mesa-entregas-vacio">Todavía no se han registrado entregas compartidas. '
+                'La primera aparecerá aquí con el nombre de quien la subió.</div>',
+                unsafe_allow_html=True,
+            )
 
 
 def _setf_vista_pendientes_generales():
-    """Directorio visual SETF en modo consulta, sin modificar permisos ni flujo documental."""
+    """Directorio SETF maestro-detalle; no altera el flujo de revisión ni las APIs.
+
+    Los datos de los expedientes se leen una vez; el Word y las entregas utilizan
+    las cachés existentes. No se descargan archivos al seleccionar un expediente.
+    """
     exigir_sesion()
     if _area_activa_validada() != "setf":
         raise PermissionError("El directorio general solo está disponible para SETF.")
 
-    # Diseño restringido a esta vista. Los botones son widgets reales de Streamlit.
-    st.markdown("""
-    <style>
-      .setf-mesa-cabecera {margin:0 0 14px;}
-      .setf-mesa-cabecera .eyebrow {font-size:10px;letter-spacing:1.9px;color:#A47D50;font-weight:800;margin-bottom:6px;}
-      .setf-mesa-cabecera h2 {font-size:clamp(23px,2.1vw,30px);line-height:1.12;margin:0 0 5px;color:#203946;font-weight:800;}
-      .setf-mesa-cabecera p {font-size:13px;line-height:1.45;color:#647681;margin:0;}
-      .setf-mesa-kpi {background:rgba(255,253,249,.97);border:1px solid #DCD7CE;
-          border-top:3px solid #BA9561;border-radius:13px;min-height:102px;padding:15px 18px;
-          display:flex;align-items:center;justify-content:space-between;gap:16px;
-          box-shadow:0 5px 18px rgba(24,44,49,.075);}
-      .setf-mesa-kpi .numero {font-size:30px;color:#203B45;font-weight:850;line-height:1;
-          font-variant-numeric:tabular-nums;letter-spacing:-.7px;}
-      .setf-mesa-kpi .rotulo {margin-top:9px;font-size:12.5px;font-weight:700;color:#536A73;}
-      .setf-mesa-kpi .simbolo {width:39px;height:39px;border-radius:12px;display:grid;
-          place-items:center;background:#F2E9DC;color:#A07540;font-size:21px;flex-shrink:0;}
-      .setf-mesa-kpi.revision {border-top-color:#7797B1;}
-      .setf-mesa-kpi.revision .simbolo {background:#EAF1F6;color:#5A7E99;}
-      .setf-mesa-kpi.firma {border-top-color:#78A08B;}
-      .setf-mesa-kpi.firma .simbolo {background:#E8F1EB;color:#547E63;}
-      .setf-mesa-directorio {margin:15px 0 11px;display:flex;align-items:center;
-          justify-content:space-between;gap:10px;flex-wrap:wrap;}
-      .setf-mesa-directorio strong {font-size:17px;font-weight:800;color:#203946;}
-      .setf-mesa-directorio .contador {font-size:11px;font-weight:700;
-          color:#755B37;background:#F6EFE4;border:1px solid #E5D7C3;border-radius:999px;
-          padding:5px 11px;white-space:nowrap;}
-      [class*="st-key-setf_mesa_filtros"] {padding:14px 17px 10px!important;
-          background:rgba(255,253,250,.90)!important;border:1px solid #E5DFD4!important;
-          border-radius:14px!important;margin-bottom:10px!important;}
-      [class*="st-key-setf_mesa_filtros"] label {font-weight:650!important;color:#36505C!important;}
-      [class*="st-key-setf_mesa_tarjeta_"] {background:rgba(255,254,251,.98)!important;
-          border:1px solid #E1D9CD!important;border-left:4px solid #BB915C!important;
-          border-radius:15px!important;padding:15px 18px!important;margin-bottom:11px!important;
-          box-shadow:0 5px 18px rgba(29,48,54,.065)!important;}
-      [class*="st-key-setf_mesa_tarjeta_"][class*="_abierta"] {
-          border-color:#D5C3A8!important;border-left-color:#A77741!important;
-          box-shadow:0 8px 22px rgba(29,48,54,.10)!important;}
-      .setf-mesa-exp {display:flex;align-items:flex-start;gap:15px;min-width:0;}
-      .setf-mesa-exp-icon {display:flex;align-items:center;justify-content:center;
-          width:45px;height:45px;min-width:45px;border-radius:12px;background:#F3EDE4;
-          color:#9B7548;font-size:21px;}
-      .setf-mesa-exp-datos {min-width:0;flex:1;}
-      .setf-mesa-exp-top {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:5px;}
-      .setf-mesa-exp-numero {font-size:16px;line-height:1.2;font-weight:800;color:#263C47;}
-      .setf-mesa-exp-estado {font-size:10px;font-weight:750;line-height:1.3;
-          background:#FAF2E5;color:#976A33;border:1px solid #E8D9BD;
-          border-radius:100px;padding:4px 9px;white-space:nowrap;}
-      .setf-mesa-exp-estado.revision {background:#E9F0F5;border-color:#C6D6E0;color:#4B738A;}
-      .setf-mesa-exp-estado.firma {background:#E8F2EA;border-color:#BDD7C4;color:#4B7859;}
-      .setf-mesa-exp-estado.correcciones {background:#FAECE8;border-color:#EBC5B8;color:#98624F;}
-      .setf-mesa-exp-estado.recaido {background:#F5EAEE;border-color:#DFC8D1;color:#885A70;}
-      .setf-mesa-exp-asunto {margin:0 0 10px;font-size:13.5px;line-height:1.35;color:#38505B;
-          overflow-wrap:anywhere;}
-      .setf-mesa-exp-meta {display:flex;align-items:center;flex-wrap:wrap;gap:5px 15px;
-          color:#657682;font-size:11.5px;line-height:1.45;}
-      .setf-mesa-exp-meta strong {color:#415B66;font-weight:750;}
-      .setf-mesa-exp-word {font-weight:750;color:#46785B;}
-      .setf-mesa-exp-word.no-word {color:#927765;}
-      [class*="st-key-setf_mesa_tarjeta_"] [data-testid="stButton"] button {
-          min-height:42px!important;border-radius:10px!important;font-size:13px!important;
-          font-weight:750!important;border:1px solid #C7D2D9!important;
-          background:#FAFCFD!important;color:#284653!important;box-shadow:none!important;}
-      [class*="st-key-setf_mesa_tarjeta_"] [data-testid="stButton"] button:hover {
-          background:#EAF1F3!important;border-color:#7E9EA8!important;color:#173945!important;}
-      [class*="st-key-setf_mesa_archivo_"] {border-top:1px solid #E7DED1!important;
-          padding:13px 3px 3px!important;margin-top:12px!important;}
-      .setf-mesa-word-head {display:flex;align-items:center;gap:10px;color:#263F4B;
-          font-weight:750;font-size:14px;margin-bottom:5px;}
-      .setf-mesa-word-head span {font-size:18px;color:#688C9A;}
-      [class*="st-key-setf_mesa_archivo_"] .stDownloadButton button {
-          background:#26454C!important;color:white!important;border-color:#26454C!important;}
-      .setf-mesa-readonly {color:#6F7A81;font-size:11px;margin-top:4px;}
-      @media (max-width:850px) {
-        .setf-mesa-kpi {min-height:89px;padding:12px 13px;}
-        .setf-mesa-kpi .numero {font-size:26px;}
-        .setf-mesa-kpi .simbolo {width:34px;height:34px;min-width:34px;}
-        [class*="st-key-setf_mesa_tarjeta_"] {padding:12px!important;}
-        .setf-mesa-exp {gap:10px;}
-        .setf-mesa-exp-icon {width:38px;height:38px;min-width:38px;}
-      }
-    </style>
-    """, unsafe_allow_html=True)
+    # Únicamente afecta a Pendientes de la mesa; no toca la barra ni los demás módulos.
+    st.markdown("""<style>
+    .setf-mesa-hero {
+      background:linear-gradient(105deg,#fdfdfd 0%,#f6f9fc 70%,#edf3f7 100%);
+      border-left:4px solid #c99e53; border-radius:0 12px 12px 0;
+      padding:16px 22px; margin:3px 0 15px; position:relative; overflow:hidden;
+    }
+    .setf-mesa-hero::after {
+      content:"";position:absolute;right:-30px;top:0;width:39%;height:100%;
+      background:repeating-linear-gradient(113deg,transparent 0,transparent 36px,rgba(74,116,138,.065) 37px,transparent 38px);
+      pointer-events:none;
+    }
+    .setf-mesa-hero h2 {margin:0 0 3px!important;color:#102f48!important;font-size:27px!important;}
+    .setf-mesa-hero p {margin:0!important;font-size:13px;color:#536b7b;position:relative;z-index:1;}
+    .setf-mesa-kpi-v2 {
+      border:1px solid #d6e0e7;border-radius:13px;background:#f8fbfd;
+      padding:13px 16px;min-height:84px;display:flex;align-items:center;gap:13px;
+      box-shadow:0 3px 12px rgba(19,49,72,.04);
+    }
+    .setf-mesa-kpi-v2.revision {background:#fffaf3;border-color:#ead8bc;}
+    .setf-mesa-kpi-v2.firma {background:#f4faf6;border-color:#c9dfd1;}
+    .setf-mesa-kpi-v2 .icono {width:43px;height:43px;border-radius:12px;display:grid;
+      place-items:center;background:#e8f0f7;font-size:22px;color:#23608a;flex-shrink:0;}
+    .setf-mesa-kpi-v2.revision .icono {background:#f5e8d4;color:#9e752f;}
+    .setf-mesa-kpi-v2.firma .icono {background:#e0f0e7;color:#39795c;}
+    .setf-mesa-kpi-v2 .numero {font-size:27px;font-weight:850;line-height:1;color:#112d48;font-variant-numeric:tabular-nums;}
+    .setf-mesa-kpi-v2 .rotulo {font-size:12.5px;font-weight:750;margin-top:5px;color:#365267;}
+    [class*="st-key-setf_mesa_panel_directorio"] {
+      background:#ffffff!important;border:1px solid #dbe4eb!important;
+      padding:16px!important;border-radius:15px!important;
+      box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
+    }
+    [class*="st-key-setf_mesa_panel_detalle"] {
+      background:#ffffff!important;border:1px solid #dbe4eb!important;
+      padding:12px!important;border-radius:15px!important;
+      box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
+    }
+    .setf-mesa-dir-title {display:flex;align-items:center;justify-content:space-between;
+      gap:8px;color:#16364e;font-weight:800;font-size:18px;margin:2px 0 13px;}
+    .setf-mesa-dir-title .contador {border-radius:99px;padding:5px 10px;background:#f8ebd2;color:#74542b;font-size:11px;white-space:nowrap;}
+    .setf-mesa-dir-item {border:1px solid #dfe6ec;background:#fbfcfe;border-radius:10px;
+      padding:11px;margin:4px 0 5px;min-width:0;}
+    [class*="st-key-setf_mesa_reg_"] {background:#fcfdff!important;border:1px solid #dce5ec!important;
+       border-radius:12px!important;padding:9px 12px!important;margin:6px 0 10px!important;}
+    [class*="st-key-setf_mesa_reg_"][class*="_seleccionado"] {
+       border-color:#7faed3!important;border-left:4px solid #216a9a!important;background:#eaf3fe!important;}
+    .setf-mesa-reg-nombre {font-weight:790;font-size:13.5px;color:#193a53;
+      line-height:1.35;overflow-wrap:anywhere;}
+    .setf-mesa-reg-meta {font-size:11px;color:#617989;margin-top:5px;line-height:1.45;overflow-wrap:anywhere;}
+    .setf-mesa-reg-badge {display:inline-block;margin-top:6px;padding:4px 8px;
+       background:#fff1d7;color:#815b26;border-radius:20px;font-size:10px;font-weight:750;}
+    [class*="st-key-setf_mesa_reg_"] button {min-height:30px!important;height:30px!important;
+       border-radius:8px!important;padding:4px 8px!important;font-size:11.5px!important;
+       border:1px solid #b9cbd9!important;background:#f8fbff!important;color:#1b5579!important;}
+    .setf-mesa-det-hero {background:linear-gradient(100deg,#092c46,#0b4869);
+      border-radius:12px;color:white;padding:17px 21px;margin:0 0 12px;}
+    .setf-mesa-det-hero .nombre {font-weight:850;font-size:20px;color:white;line-height:1.25;overflow-wrap:anywhere;}
+    .setf-mesa-det-hero .id {color:#c4e1f0;font-size:11.5px;margin-top:7px;overflow-wrap:anywhere;}
+    .setf-mesa-det-hero .estado {display:inline-block;margin-top:9px;background:#f5e7ca;color:#715222;
+      font-size:11px;font-weight:800;padding:4px 10px;border-radius:30px;}
+    .setf-mesa-det-meta {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;
+      border-radius:11px;background:#f4f7fa;padding:13px;margin:0 0 12px;}
+    .setf-mesa-det-meta .titulo {font-size:10px;color:#677f8e;font-weight:750;margin-bottom:4px;}
+    .setf-mesa-det-meta .valor {font-size:12px;color:#213d50;font-weight:700;overflow-wrap:anywhere;}
+    [class*="st-key-setf_mesa_docpanel_"] {background:#fff!important;border:1px solid #dce5ec!important;
+      border-radius:12px!important;padding:12px!important;min-height:235px!important;}
+    .setf-mesa-caja-titulo {font-size:14px;font-weight:820;color:#1b3b51;display:flex;
+      align-items:center;gap:9px;margin:1px 0 7px;}
+    .setf-mesa-caja-titulo span {font-size:19px;color:#2a718d;}
+    .setf-mesa-entrega-name {font-size:12px;font-weight:780;color:#163a53;overflow-wrap:anywhere;}
+    .setf-mesa-entrega-meta {font-size:11px;color:#6a7f8b;margin:5px 0;overflow-wrap:anywhere;}
+    .setf-mesa-entregas-vacio {padding:20px 14px;border:1px dashed #cfdde6;border-radius:10px;
+      color:#607888;font-size:12px;line-height:1.5;background:#fbfcfd;}
+    [class*="st-key-setf_mesa_hist_item_"] {padding:8px 0!important;border-bottom:1px solid #edf0f4!important;}
+    [class*="st-key-setf_mesa_hist_item_"] button {font-size:11px!important;min-height:30px!important;}
+    [class*="st-key-setf_mesa_panel_detalle"] [data-testid="stFileUploader"] {border-radius:10px!important;}
+    [class*="st-key-setf_mesa_panel_detalle"] [data-testid="stFormSubmitButton"] button {
+      background:#0e4867!important;border-color:#0e4867!important;color:#fff!important;
+      font-size:12px!important;border-radius:9px!important;min-height:38px!important;}
+    @media(max-width:1080px) {
+      .setf-mesa-det-meta {grid-template-columns:repeat(2,minmax(0,1fr));}
+      .setf-mesa-hero h2 {font-size:23px!important;}
+    }
+    </style>""", unsafe_allow_html=True)
 
     st.markdown(
-        '<div class="setf-mesa-cabecera">'
-        '<div class="eyebrow">SETF · SEGUIMIENTO COMPARTIDO</div>'
-        '<h2>Pendientes de la mesa</h2>'
-        '<p>Consulta expedientes activos y entrega documentos en apoyo a cualquier integrante de SETF.</p>'
-        '</div>', unsafe_allow_html=True
+        '<div class="setf-mesa-hero"><h2>Pendientes de la mesa</h2>'
+        '<p>Consulta expedientes activos y entrega documentos en apoyo a cualquier integrante de SETF.</p></div>',
+        unsafe_allow_html=True,
     )
 
+    # Misma fuente documental y cache previa: una sola lectura de expedientes.
     df = obtener_oficios_por_area("setf").copy()
     activos = {"En elaboración", "En correcciones", "En revisión", "Autorizado para firma", "En firma", "Recaído"}
     requeridas = {"Folio", "No. de oficio", "Estatus", "Responsable"}
@@ -8307,148 +8329,195 @@ def _setf_vista_pendientes_generales():
         st.error("No fue posible consultar las columnas necesarias del libro SETF.")
         return
     df = df.loc[df["Estatus"].fillna("").astype(str).str.strip().isin(activos)].copy()
-
     totales = (
-        ("Pendientes totales", len(df), "total", "▤"),
+        ("Pendientes totales", len(df), "total", "▣"),
         ("En revisión", int((df["Estatus"].fillna("").astype(str).str.strip() == "En revisión").sum()), "revision", "◷"),
         ("En firma", int((df["Estatus"].fillna("").astype(str).str.strip() == "En firma").sum()), "firma", "✎"),
     )
-    columnas_resumen = st.columns(3, gap="small")
-    for columna, (etiqueta, cantidad, clase, icono) in zip(columnas_resumen, totales):
+    for columna, (etiqueta, cantidad, clase, icono) in zip(st.columns(3, gap="small"), totales):
         with columna:
             st.markdown(
-                f'<div class="setf-mesa-kpi {clase}">'
+                f'<div class="setf-mesa-kpi-v2 {clase}"><span class="icono">{html.escape(icono)}</span>'
                 f'<div><div class="numero">{cantidad:02d}</div>'
-                f'<div class="rotulo">{html.escape(etiqueta)}</div></div>'
-                f'<div class="simbolo" aria-hidden="true">{icono}</div></div>',
+                f'<div class="rotulo">{html.escape(etiqueta)}</div></div></div>',
                 unsafe_allow_html=True,
             )
+
     if df.empty:
-        st.info("No hay oficios pendientes en SETF.")
+        st.info("No hay expedientes pendientes en SETF. Cuando existan, podrás consultarlos y entregar documentos aquí.")
         return
-
-    # La cabecera se rellena en su posición original DESPUÉS de filtrar.
-    titulo_directorio = st.empty()
-    with st.container(key="setf_mesa_filtros"):
-        qcol, rcol, ecol = st.columns([2.1, 1.1, 1.1], gap="small")
-        with qcol:
-            buscar = st.text_input("Buscar expediente", placeholder="Folio, asunto, responsable o proyecto…",
-                                   key="setf_gral_buscar")
-        with rcol:
-            responsables = sorted({str(v).strip() for v in df["Responsable"].dropna()
-                                   if str(v).strip()})
-            elegido = st.selectbox("Responsable", ["Todos"] + responsables, key="setf_gral_responsable")
-        with ecol:
-            estado = st.selectbox("Estado", ["Todos"] + sorted(activos), key="setf_gral_estado")
-
-    if elegido != "Todos":
-        df = df.loc[df["Responsable"].fillna("").astype(str).str.strip() == elegido]
-    if estado != "Todos":
-        df = df.loc[df["Estatus"].fillna("").astype(str).str.strip() == estado]
-    if buscar.strip():
-        columnas = [col for col in ("Folio", "No. de oficio", "Asunto", "Proyecto", "Responsable") if col in df.columns]
-        consulta = normalizar_texto(buscar)
-        df = df.loc[df[columnas].fillna("").astype(str).apply(
-            lambda fila: any(consulta in normalizar_texto(campo) for campo in fila), axis=1)]
-
-    total_filtrado = len(df)
-    titulo_directorio.markdown(
-        '<div class="setf-mesa-directorio"><strong>Directorio de expedientes</strong>'
-        f'<span class="contador">{total_filtrado} registro(s) · Entregas compartidas</span></div>',
-        unsafe_allow_html=True,
-    )
-    if df.empty:
-        st.info("No hay expedientes que coincidan con los filtros actuales.")
-        return
-
-    try:
-        borradores = _setf_borradores_compartidos()
-        word_disponible = True
-    except Exception as error:
-        st.warning(f"No fue posible consultar las versiones Word: {_mensaje_error_sheets(error)}")
-        borradores = []
-        word_disponible = False
-
-    registros_por_pagina = 8
-    paginas = (total_filtrado + registros_por_pagina - 1) // registros_por_pagina
-    if paginas > 1:
-        infocol, pagcol = st.columns([3.6, 1.0], gap="small", vertical_alignment="center")
-        with infocol:
-            st.caption(f"Mostrando hasta {registros_por_pagina} expedientes por página")
-        with pagcol:
-            pagina = st.selectbox("Página", list(range(1, paginas + 1)),
-                                  key="setf_mesa_pagina", format_func=lambda x: f"{x} de {paginas}")
-    else:
-        pagina = 1
-    desde = (pagina - 1) * registros_por_pagina
-    pagina_df = df.iloc[desde:desde + registros_por_pagina]
 
     def texto_campo(fila, clave, predeterminado="No registrado"):
         valor = fila.get(clave)
-        if valor is None or (not isinstance(valor, (list, dict)) and pd.isna(valor)):
+        if valor is None or (not isinstance(valor, (dict, list)) and pd.isna(valor)):
             return predeterminado
         valor = str(valor).strip()
         return valor or predeterminado
 
-    for indice, (_, oficio) in enumerate(pagina_df.iterrows(), start=desde):
-        folio = texto_campo(oficio, "Folio", "")
-        numero = texto_campo(oficio, "No. de oficio", "")
+    directorio_col, expediente_col = st.columns([1.00, 1.72], gap="small", vertical_alignment="top")
+    with directorio_col:
+        with st.container(key="setf_mesa_panel_directorio"):
+            st.markdown(
+                '<div class="setf-mesa-dir-title"><span>▱ Directorio de expedientes</span>'
+                f'<span class="contador">{len(df)} expediente(s)</span></div>',
+                unsafe_allow_html=True,
+            )
+            buscar = st.text_input(
+                "Buscar expediente", key="setf_gral_buscar", placeholder="Folio, asunto, responsable...",
+            )
+            col_res, col_est = st.columns(2, gap="small")
+            with col_res:
+                responsables = sorted({str(v).strip() for v in df["Responsable"].dropna() if str(v).strip()})
+                elegido = st.selectbox("Responsable", ["Todos", *responsables], key="setf_gral_responsable")
+            with col_est:
+                estado = st.selectbox("Estado", ["Todos", *sorted(activos)], key="setf_gral_estado")
+            if elegido != "Todos":
+                df = df.loc[df["Responsable"].fillna("").astype(str).str.strip() == elegido]
+            if estado != "Todos":
+                df = df.loc[df["Estatus"].fillna("").astype(str).str.strip() == estado]
+            if buscar.strip():
+                columnas = [c for c in ("Folio", "No. de oficio", "Asunto", "Proyecto", "Responsable") if c in df.columns]
+                consulta = normalizar_texto(buscar)
+                df = df.loc[df[columnas].fillna("").astype(str).apply(
+                    lambda fila: any(consulta in normalizar_texto(campo) for campo in fila), axis=1,
+                )]
+            if df.empty:
+                st.info("No hay expedientes que coincidan con los filtros.")
+                return
+            por_pagina = 7
+            paginas = (len(df) + por_pagina - 1) // por_pagina
+            if paginas > 1:
+                pagina = st.selectbox(
+                    "Página", list(range(1, paginas + 1)), key="setf_mesa_pagina",
+                    format_func=lambda n: f"{n} de {paginas}",
+                )
+            else:
+                pagina = 1
+            visible = df.iloc[(pagina - 1) * por_pagina: pagina * por_pagina]
+            # Selección estable por identificadores de expediente, no por índice de visualización.
+            claves_visibles = []
+            for _, oficio in visible.iterrows():
+                claves_visibles.append((texto_campo(oficio, "Folio", ""), texto_campo(oficio, "No. de oficio", "")))
+            seleccionada = st.session_state.get("setf_mesa_expediente_seleccionado")
+            if seleccionada not in claves_visibles:
+                seleccionada = claves_visibles[0]
+            for _, oficio in visible.iterrows():
+                folio = texto_campo(oficio, "Folio", "")
+                numero = texto_campo(oficio, "No. de oficio", "")
+                asunto = texto_campo(oficio, "Asunto", "Sin asunto registrado")
+                responsable = texto_campo(oficio, "Responsable", "Sin asignar")
+                estatus = texto_campo(oficio, "Estatus", "Sin estado")
+                llave = (folio, numero)
+                token = hashlib.sha1(f"{folio}|{numero}".encode("utf-8")).hexdigest()[:12]
+                seleccion = llave == seleccionada
+                with st.container(key=f"setf_mesa_reg_{token}_{'seleccionado' if seleccion else 'normal'}"):
+                    st.markdown(
+                        f'<div class="setf-mesa-reg-nombre">▤ {html.escape(numero or folio)}</div>'
+                        f'<div class="setf-mesa-reg-meta">{html.escape(asunto)} · Folio: {html.escape(folio)}'
+                        f' · {html.escape(responsable)}</div>'
+                        f'<span class="setf-mesa-reg-badge">{html.escape(estatus)}</span>',
+                        unsafe_allow_html=True,
+                    )
+                    if st.button(
+                        "Seleccionado ✓" if seleccion else "Ver expediente →",
+                        key=f"setf_mesa_abrir_{token}", use_container_width=True,
+                        disabled=seleccion,
+                    ):
+                        st.session_state["setf_mesa_expediente_seleccionado"] = llave
+                        st.rerun()
+
+    # Lado derecho: solo el expediente seleccionado, no decenas de fichas expandidas.
+    with expediente_col:
+        actual = df.loc[
+            (df["Folio"].fillna("").astype(str).str.strip() == seleccionada[0])
+            & (df["No. de oficio"].fillna("").astype(str).str.strip() == seleccionada[1])
+        ]
+        if actual.empty:
+            st.info("Selecciona un expediente del directorio.")
+            return
+        # No consultar BORRADORES mientras se escriben filtros o se cambia de ficha.
+        # Se reutiliza la caché SETF de 30 segundos cuando hay expediente seleccionado.
+        try:
+            borradores = _setf_borradores_compartidos()
+            word_disponible = True
+        except Exception as error:
+            st.warning("No se pudieron consultar las versiones Word: " + _mensaje_error_sheets(error))
+            borradores = []
+            word_disponible = False
+        oficio = actual.iloc[0]
+        folio, numero = seleccionada
         asunto = texto_campo(oficio, "Asunto", "Sin asunto registrado")
         responsable = texto_campo(oficio, "Responsable", "Sin asignar")
         proyecto = texto_campo(oficio, "Proyecto", "Sin proyecto")
         estatus = texto_campo(oficio, "Estatus", "Sin estado")
-        token = hashlib.sha1(f"{folio}|{numero}|{indice}".encode("utf-8")).hexdigest()[:14]
-        id_expediente = f"{folio}|{numero}|{token}"
-        abierto = st.session_state.get("setf_mesa_expediente_abierto") == id_expediente
+        token = hashlib.sha1(f"{folio}|{numero}".encode("utf-8")).hexdigest()[:12]
         ultimo = _setf_ultimo_word_enviado(folio, numero, borradores) if word_disponible else None
-        estado_clase = {
-            "En revisión": "revision", "En firma": "firma", "En correcciones": "correcciones",
-            "Recaído": "recaido",
-        }.get(estatus, "normal")
-        if not word_disponible:
-            word_texto, word_clase = "Información Word no disponible", "no-word"
-        elif ultimo:
-            word_texto, word_clase = f"Word enviado · versión {ultimo.get('Version', '—')}", ""
-        else:
-            word_texto, word_clase = "Sin Word enviado oficialmente", "no-word"
-
-        sufijo = "abierta" if abierto else "cerrada"
-        with st.container(key=f"setf_mesa_tarjeta_{token}_{sufijo}"):
-            contenido, accion = st.columns([4.4, 1.12], gap="medium", vertical_alignment="center")
-            with contenido:
-                st.markdown(
-                    '<div class="setf-mesa-exp">'
-                    '<span class="setf-mesa-exp-icon" aria-hidden="true">▤</span>'
-                    '<div class="setf-mesa-exp-datos">'
-                    '<div class="setf-mesa-exp-top">'
-                    f'<span class="setf-mesa-exp-numero">Oficio {html.escape(numero or folio or "Sin número")}</span>'
-                    f'<span class="setf-mesa-exp-estado {estado_clase}">{html.escape(estatus)}</span>'
-                    '</div>'
-                    f'<p class="setf-mesa-exp-asunto">{html.escape(asunto)}</p>'
-                    '<div class="setf-mesa-exp-meta">'
-                    f'<span><strong>Responsable:</strong> {html.escape(responsable)}</span>'
-                    f'<span><strong>Proyecto:</strong> {html.escape(proyecto)}</span>'
-                    f'<span><strong>Folio:</strong> {html.escape(folio or "No registrado")}</span>'
-                    f'<span class="setf-mesa-exp-word {word_clase}">{html.escape(word_texto)}</span>'
-                    '</div></div></div>',
-                    unsafe_allow_html=True,
-                )
-            with accion:
-                if st.button("Cerrar expediente" if abierto else "Ver expediente",
-                             key=f"setf_mesa_abrir_{token}", use_container_width=True):
-                    st.session_state["setf_mesa_expediente_abierto"] = None if abierto else id_expediente
-                    st.rerun()
-            if abierto:
-                with st.container(key=f"setf_mesa_archivo_{token}"):
+        # Solo la vista de un expediente consulta el historial; 25 s de caché existente.
+        try:
+            eventos = _leer_registros_eventos_por_area("setf")
+            recientes = _setf_entregas_mesa_recientes(folio, numero, eventos)
+        except Exception as error:
+            st.caption("No se pudieron cargar las entregas recientes: " + _mensaje_error_sheets(error))
+            recientes = []
+        ultima_entrega = recientes[0] if recientes else None
+        with st.container(key="setf_mesa_panel_detalle"):
+            st.markdown(
+                '<div class="setf-mesa-det-hero">'
+                f'<div class="nombre">{html.escape(asunto)}</div>'
+                f'<div class="id">Oficio: {html.escape(numero)} · Folio: {html.escape(folio)}</div>'
+                f'<span class="estado">{html.escape(estatus)}</span></div>',
+                unsafe_allow_html=True,
+            )
+            metadatos = (
+                ("Responsable asignado", responsable),
+                ("Proyecto", proyecto),
+                ("Última entrega", ultima_entrega["fecha"] if ultima_entrega else "Sin entregas"),
+                ("Entregado por", ultima_entrega["usuario"] if ultima_entrega else "—"),
+            )
+            st.markdown(
+                '<div class="setf-mesa-det-meta">' + "".join(
+                    f'<div><div class="titulo">{html.escape(k)}</div>'
+                    f'<div class="valor">{html.escape(str(v))}</div></div>'
+                    for k, v in metadatos
+                ) + '</div>', unsafe_allow_html=True,
+            )
+            documento_col, historial_col = st.columns([1.05, 0.95], gap="small", vertical_alignment="top")
+            with documento_col:
+                with st.container(key="setf_mesa_docpanel_word"):
                     st.markdown(
-                        '<div class="setf-mesa-word-head"><span aria-hidden="true">▤</span>'
-                        'Último documento Word enviado</div>', unsafe_allow_html=True,
+                        '<div class="setf-mesa-caja-titulo"><span>▣</span>'
+                        '<b>Último documento Word enviado</b></div>', unsafe_allow_html=True,
                     )
-                    _setf_documento_compartido(folio, numero, borradores, token, mostrar_titulo=False)
-                    st.markdown('<div class="setf-mesa-readonly">El Word enviado oficialmente y las autorizaciones mantienen su proceso original.</div>',
-                                unsafe_allow_html=True)
-                    st.divider()
-                    _setf_panel_entrega_mesa(folio, numero, responsable, token)
+                    if not word_disponible:
+                        st.caption("Información Word temporalmente no disponible.")
+                    elif ultimo:
+                        st.caption(
+                            "Archivo: " + Path(str(ultimo.get("Nombre") or "oficio.docx")).name
+                            + " · Versión " + str(ultimo.get("Version") or "—")
+                        )
+                        drive_id = str(ultimo.get("Drive ID") or "").strip()
+                        if re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+                            st.link_button(
+                                "Ver documento en Drive ↗",
+                                f"https://drive.google.com/file/d/{drive_id}/view",
+                                use_container_width=True,
+                            )
+                    if word_disponible:
+                        _setf_documento_compartido(
+                            folio, numero, borradores, token, mostrar_titulo=False,
+                        )
+                    st.caption("El Word oficial y las autorizaciones conservan su proceso de revisión.")
+                with st.container(key="setf_mesa_docpanel_carga"):
+                    _setf_panel_entrega_mesa(
+                        folio, numero, responsable, token, seccion="carga",
+                    )
+            with historial_col:
+                with st.container(key="setf_mesa_docpanel_historial"):
+                    _setf_panel_entrega_mesa(
+                        folio, numero, responsable, token,
+                        seccion="historial", recientes=recientes,
+                    )
+
 
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
