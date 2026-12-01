@@ -9,7 +9,6 @@ import hmac
 import secrets
 import requests
 from pathlib import Path
-from functools import lru_cache
 import textwrap
 import unicodedata
 import pandas as pd
@@ -83,8 +82,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# El resultado es un str inmutable, compartible entre sesiones sin copiarlo en cada rerun.
-@st.cache_resource(show_spinner=False, max_entries=48)
+@st.cache_data(show_spinner=False, max_entries=48)
 def _asset_base64_cacheado(ruta_absoluta, revision_ns):
     """Convert static images once per file version, not on each Streamlit rerun."""
     return base64.b64encode(Path(ruta_absoluta).read_bytes()).decode("ascii")
@@ -265,10 +263,10 @@ def exigir_sesion():
 
 def navegar_a(destino):
     """Cambia de módulo y actualiza la interfaz sin perder la sesión."""
-    destinos = {"home", "oficios", "diseno", "pendientes", "urgentes", "firmados", "minutas", "reuniones"}
+    destinos = {"home", "oficios", "diseno", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"}
     if destino not in destinos:
         raise ValueError("Módulo de navegación no reconocido.")
-    if destino == "reuniones" and _area_activa_validada() != "setf":
+    if destino in ("reuniones", "seguimiento") and _area_activa_validada() != "setf":
         raise PermissionError("Gestión de reuniones está disponible únicamente para SETF.")
     st.session_state.menu_activo = destino
     st.rerun()
@@ -418,7 +416,7 @@ def mostrar_login():
 
 
 def mostrar_sesion():
-    if st.session_state.get("menu_activo") in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones"):
+    if st.session_state.get("menu_activo") in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"):
         return  # Sesión y cierre están en la barra institucional del módulo.
     col_sesion1, col_sesion2 = st.columns([6, 1])
     with col_sesion2:
@@ -696,7 +694,7 @@ if len(autorizadas) == 2 and st.session_state.area_actual is None:
     mostrar_selector_areas()
     st.stop()
 
-if len(autorizadas) == 2 and st.session_state.menu_activo not in ("home", "oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones"):
+if len(autorizadas) == 2 and st.session_state.menu_activo not in ("home", "oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"):
     espacio, cambiar = st.columns([5,1])
     with cambiar:
         if st.button("⇄ Cambiar de área", key="cambiar_area_institucional", use_container_width=True):
@@ -741,9 +739,10 @@ if _area_previa != st.session_state.area_actual:
         "firmados_kpi_filtro", "buscar_firmados", "buscar_urgentes",
         "oficio_guardado", "mostrar_registro", "firma_editor_actual",
         "registro_guardado", "version_formulario", "epoch_editor",
-        "firm_orden", "urgentes_estado",
+        "firm_orden", "urgentes_estado", "minutas_modo_lote_v8",
+        "minutas_lote_limpiar_v8",
     }
-    claves_prefijo = ("doc_", "ver_pdf_", "preview_", "pdf_", "word_", "tte_dictamen_", "docx_", "reun_")
+    claves_prefijo = ("doc_", "ver_pdf_", "preview_", "pdf_", "word_", "tte_dictamen_", "docx_", "reun_", "min_v8_")
     for _clave in list(st.session_state.keys()):
         if _clave in claves_sesion_documental or _clave.startswith(claves_prefijo):
             st.session_state.pop(_clave, None)
@@ -869,6 +868,278 @@ def conectar_google_sheets_por_area(area):
     return hoja
 
 
+
+
+# =========================================================
+# PUNTO 1 · NUMERACIÓN INSTITUCIONAL DE SALIDA
+# =========================================================
+# El FOLIO y el oficio RECIBIDO son antecedentes: NO son números reservados.
+# Solo los oficios de SALIDA consumen un consecutivo institucional de 5 dígitos.
+# La numeración es global entre SETF y DGVF, y NO se reinicia por año.
+# No se asignan números: únicamente se valida el que fue entregado al usuario.
+PATRON_OFICIO_INSTITUCIONAL = re.compile(
+    r"^(?:Oficio\s+No\.?\s*)?AIFA-ITEyPF-(SETF|DGVF)-(\d{5})-(\d{4})$",
+    re.IGNORECASE,
+)
+PREFIJO_SALIDA_POR_AREA = {"setf": "SETF", "diseno": "DGVF"}
+
+
+def _partes_oficio_institucional(texto):
+    """(área, cinco dígitos, año), o None si NO es un oficio institucional.
+
+    Acepta la leyenda opcional «Oficio No.», espacios exteriores y mayúsculas
+    variables. No elimina ceros a la izquierda ni convierte el año en identidad.
+    """
+    texto = " ".join(str(texto or "").strip().split())
+    coincidencia = PATRON_OFICIO_INSTITUCIONAL.fullmatch(texto)
+    if not coincidencia:
+        return None
+    prefijo, consecutivo, anio = coincidencia.groups()
+    return prefijo.upper(), consecutivo, anio
+
+
+def _numero_institucional_en_nombre(nombre):
+    """Extrae la clave de un nombre de archivo firmado, incluso con «.pdf».
+
+    No sustituye al validador estricto de los campos *número de salida*.
+    """
+    match = re.search(
+        r"(?<![A-Za-z0-9])AIFA-ITEyPF-(SETF|DGVF)-(\d{5})-(\d{4})(?!\d)",
+        str(nombre or ""), flags=re.IGNORECASE)
+    if not match:
+        return None
+    area, serial, anio = match.groups()
+    return f"AIFA-ITEyPF-{area.upper()}-{serial}-{anio}"
+
+
+def _datos_salida_exigibles(numero, area):
+    """Valida el formato y que la salida pertenezca al área activa."""
+    partes = _partes_oficio_institucional(numero)
+    if partes is None:
+        raise ValueError(
+            "El oficio de salida debe seguir el formato «Oficio No. "
+            "AIFA-ITEyPF-SETF-00001-2026» (o DGVF para Diseño). "
+            "Los cinco dígitos no pueden repetirse en ninguna área ni año."
+        )
+    if partes[1] == "00000":
+        raise ValueError("00000 es un ejemplo de formato, no un consecutivo asignado válido.")
+    esperado = PREFIJO_SALIDA_POR_AREA.get(area)
+    if partes[0] != esperado:
+        raise ValueError(f"El número de oficio de salida debe tener el prefijo {esperado}.")
+    return partes
+
+
+def _registros_hoja_como_texto(hoja, campos_requeridos):
+    """No convierte los folios con ceros iniciales a números como get_all_records."""
+    filas = hoja.get_all_values()
+    if not filas:
+        raise ValueError("Una hoja necesaria para validar numeración está vacía.")
+    columnas = [str(c).strip() for c in filas[0]]
+    if not set(campos_requeridos).issubset(columnas):
+        raise ValueError("Faltan columnas de numeración en una hoja institucional.")
+    return [{col: (fila[i] if i < len(fila) else "")
+             for i, col in enumerate(columnas)} for fila in filas[1:]]
+
+
+# Registro histórico deliberadamente separado por área. Se consulta COMO UN TODO;
+# nunca se borran consecutivos de aquí aunque se elimine un expediente de OFICIOS.
+COLUMNAS_CONSECUTIVOS = [
+    "Consecutivo", "No. de oficio salida", "Folio origen", "No. oficio origen",
+    "Fecha reserva", "Usuario",
+]
+
+
+def _hoja_consecutivos_area(area):
+    """Crea el registro histórico en el libro original del área, sin mezclar OFICIOS."""
+    libro = conectar_google_sheets_por_area(area).spreadsheet
+    try:
+        hoja = libro.worksheet("CONSECUTIVOS_HISTORICOS")
+    except gspread.WorksheetNotFound:
+        hoja = libro.add_worksheet(title="CONSECUTIVOS_HISTORICOS", rows=1000,
+                                   cols=len(COLUMNAS_CONSECUTIVOS))
+        hoja.append_row(COLUMNAS_CONSECUTIVOS, value_input_option="RAW")
+    if hoja.row_values(1) != COLUMNAS_CONSECUTIVOS:
+        raise ValueError("CONSECUTIVOS_HISTORICOS tiene encabezados inesperados.")
+    return hoja
+
+
+def _reservar_consecutivo_salida(numero_salida, folio, numero_origen, *,
+                                  formato_obligatorio=True):
+    """Registra un número consumido ANTES de escribir el documento de salida.
+
+    No revierte reservas automáticamente después de un error: una numeración
+    institucional ya asignada no se debe reutilizar sin conciliación manual.
+    Este paso se ejecuta bajo el candado de la operación que lo llama.
+    """
+    area = _area_activa_validada()
+    partes = _partes_oficio_institucional(numero_salida)
+    if partes is None and not formato_obligatorio:
+        return None
+    _verificar_consecutivo_global(
+        numero_salida, area=area,
+        identidad_existente=(str(folio).strip(), str(numero_origen).strip()),
+        formato_obligatorio=formato_obligatorio,
+    )
+    if partes is None:
+        raise ValueError("No se puede reservar una salida sin el formato institucional.")
+    hoja = _hoja_consecutivos_area(area)
+    reservas = _registros_hoja_como_texto(hoja, COLUMNAS_CONSECUTIVOS)
+    for reserva in reservas:
+        if reserva.get("Consecutivo", "").strip() != partes[1]:
+            continue
+        coincide = (str(reserva.get("Folio origen", "")).strip() == str(folio).strip()
+                    and str(reserva.get("No. oficio origen", "")).strip() == str(numero_origen).strip()
+                    and _partes_oficio_institucional(reserva.get("No. de oficio salida", "")) == partes)
+        if coincide:
+            return partes[1]  # Reintento idempotente tras un fallo posterior.
+        raise ValueError(f"El consecutivo {partes[1]} ya quedó reservado para otro documento.")
+    from zoneinfo import ZoneInfo
+    fecha = datetime.now(ZoneInfo("America/Mexico_City")).isoformat(timespec="seconds")
+    hoja.append_row([partes[1], str(numero_salida).strip(), str(folio).strip(),
+                     str(numero_origen).strip(), fecha, identificador_sesion()],
+                    value_input_option="RAW")
+    return partes[1]
+
+
+def _salidas_guardadas_del_area(area):
+    """Consulta SIEMPRE datos frescos, nunca caché, de las dos fuentes de salida.
+
+    Incluye salidas registradas formalmente en ENVIOS_FIRMA, y números usados
+    en OFICIOS (salidas directas o expedientes legados). El campo Folio NO
+    participa en esta búsqueda y puede estar repetido.
+    """
+    libro = conectar_google_sheets_por_area(area).spreadsheet
+    oficios = _registros_hoja_como_texto(libro.worksheet("OFICIOS"),
+                                         {"Folio", "No. de oficio"})
+    try:
+        envios = _registros_hoja_como_texto(libro.worksheet("ENVIOS_FIRMA"),
+                                           {"Folio", "No. de oficio origen", "No. de oficio nuevo"})
+    except gspread.WorksheetNotFound:
+        envios = []
+    usados = []
+    try:
+        historicos = _registros_hoja_como_texto(
+            libro.worksheet("CONSECUTIVOS_HISTORICOS"), COLUMNAS_CONSECUTIVOS)
+    except gspread.WorksheetNotFound:
+        historicos = []
+    for registro in historicos:
+        numero_salida = str(registro.get("No. de oficio salida", "") or "").strip()
+        partes = _partes_oficio_institucional(numero_salida)
+        if not partes or registro.get("Consecutivo", "").strip() != partes[1]:
+            raise ValueError("El historial de consecutivos contiene un registro inválido.")
+        usados.append({
+            "area": area, "numero": numero_salida, "consecutivo": partes[1],
+            "folio": str(registro.get("Folio origen", "") or "").strip(),
+            "origen": str(registro.get("No. oficio origen", "") or "").strip(),
+            "fuente": "CONSECUTIVOS_HISTORICOS",
+        })
+    try:
+        eliminados = _registros_hoja_como_texto(
+            libro.worksheet("OFICIOS_ELIMINADOS"), {"Folio", "No. de oficio"})
+    except gspread.WorksheetNotFound:
+        eliminados = []
+    for registro in eliminados:
+        numero_eliminado = str(registro.get("No. de oficio", "") or "").strip()
+        partes_eliminado = _partes_oficio_institucional(numero_eliminado)
+        if partes_eliminado and partes_eliminado[0] == PREFIJO_SALIDA_POR_AREA[area]:
+            usados.append({
+                "area": area, "numero": numero_eliminado,
+                "consecutivo": partes_eliminado[1],
+                "folio": str(registro.get("Folio", "") or "").strip(),
+                "origen": numero_eliminado, "fuente": "OFICIOS_ELIMINADOS",
+            })
+    for registro in envios:
+        numero_salida = str(registro.get("No. de oficio nuevo", "") or "").strip()
+        partes = _partes_oficio_institucional(numero_salida)
+        if partes:
+            usados.append({
+                "area": area, "numero": numero_salida, "consecutivo": partes[1],
+                "folio": str(registro.get("Folio", "") or "").strip(),
+                "origen": str(registro.get("No. de oficio origen", "") or "").strip(),
+                "fuente": "ENVIOS_FIRMA",
+            })
+    for registro in oficios:
+        folio = str(registro.get("Folio", "") or "").strip()
+        origen = str(registro.get("No. de oficio", "") or "").strip()
+        partes = _partes_oficio_institucional(origen)
+        # Un número de la propia área en OFICIOS puede ser una salida directa,
+        # una Tarjeta o un registro histórico; no permitir que se reasigne.
+        if partes and partes[0] == PREFIJO_SALIDA_POR_AREA[area]:
+            usados.append({
+                "area": area, "numero": origen, "consecutivo": partes[1],
+                "folio": folio, "origen": origen, "fuente": "OFICIOS",
+            })
+        # Los firmados anteriores también pueden guardar el número de salida
+        # solamente en el nombre del archivo, sin fila en ENVIOS_FIRMA.
+        firmado = registro.get("Firmado", "")
+        if firmado:
+            try:
+                archivos = json.loads(firmado) if isinstance(firmado, str) else firmado
+            except (json.JSONDecodeError, TypeError, ValueError):
+                archivos = []
+            if isinstance(archivos, dict):
+                archivos = [archivos]
+            if isinstance(archivos, list):
+                for archivo in archivos:
+                    if not isinstance(archivo, dict):
+                        continue
+                    nombre = str(archivo.get("nombre", "") or "").strip()
+                    clave_firmado = _numero_institucional_en_nombre(nombre)
+                    partes_firmado = _partes_oficio_institucional(clave_firmado)
+                    if partes_firmado and partes_firmado[0] == PREFIJO_SALIDA_POR_AREA[area]:
+                        usados.append({
+                            "area": area, "numero": clave_firmado,
+                            "consecutivo": partes_firmado[1],
+                            "folio": folio, "origen": origen, "fuente": "FIRMADO",
+                        })
+    return usados
+
+
+def _verificar_consecutivo_global(numero_salida, *, area=None, identidad_existente=None,
+                                  formato_obligatorio=True):
+    """Rechaza un consecutivo utilizado en cualquiera de los dos libros.
+
+    identidad_existente se usa SOLO para reintentar el MISMO envío ya guardado;
+    no autoriza reutilizar el consecutivo con otro número o expediente.
+    Si Google no permite leer ambos libros, aborta: jamás valida en silencio.
+    """
+    area = area or _area_activa_validada()
+    partes = (_datos_salida_exigibles(numero_salida, area) if formato_obligatorio
+              else _partes_oficio_institucional(numero_salida))
+    if partes is None:
+        return None  # Identificadores no institucionales legados: no se reinterpretan.
+    if partes[1] == "00000":
+        raise ValueError("El consecutivo 00000 no es válido.")
+    # También si se recibe formato no obligatorio, no aceptar prefijo ajeno.
+    if partes[0] != PREFIJO_SALIDA_POR_AREA[area]:
+        raise ValueError("El prefijo del oficio de salida no corresponde al área activa.")
+    for mesa in ("diseno", "setf"):
+        for usado in _salidas_guardadas_del_area(mesa):
+            if usado["consecutivo"] != partes[1]:
+                continue
+            mismo_envio = (
+                identidad_existente is not None
+                and usado["area"] == area
+                and (usado["folio"], usado["origen"]) == identidad_existente
+                and _partes_oficio_institucional(usado["numero"]) == partes
+            )
+            if mismo_envio:
+                continue
+            raise ValueError(
+                f"El consecutivo {partes[1]} ya está utilizado en "
+                f"{'Diseño Geométrico' if mesa == 'diseno' else 'SETF'}, "
+                "sin importar el prefijo o año. Solicita un número diferente "
+                "a quien administra la numeración institucional."
+            )
+    return partes[1]
+
+
+@st.cache_resource(show_spinner=False)
+def _candado_validacion_numeracion():
+    # Protege las operaciones en esta instancia Streamlit; NO reemplaza un
+    # mecanismo transaccional compartido entre servidores distintos.
+    import threading
+    return threading.RLock()
 
 # =========================================================
 # BLOQUE 1: BORRADORES WORD EN GOOGLE DRIVE + SHEETS
@@ -1404,8 +1675,18 @@ def _leer_envios_firma_por_area(area):
     return _hoja_envios_firma_por_area(area).get_all_records()
 
 
-def _registrar_envio_firma(folio, numero, nuevo_numero, nuevo_asunto):
-    """Registra la identidad del documento enviado antes de cambiar su etapa."""
+def _registrar_envio_firma(folio, numero, nuevo_numero, nuevo_asunto, *,
+                           formato_institucional=True):
+    """Registra un envío; las modalidades legadas conservan su formato propio."""
+    with _candado_validacion_numeracion():
+        return _registrar_envio_firma_protegido(
+            folio, numero, nuevo_numero, nuevo_asunto,
+            formato_institucional=formato_institucional)
+
+
+def _registrar_envio_firma_protegido(folio, numero, nuevo_numero, nuevo_asunto, *,
+                                      formato_institucional=True):
+    """Comprobación fresca global más escritura; permite reintento idempotente."""
     from zoneinfo import ZoneInfo
     nuevo_numero = str(nuevo_numero or "").strip()
     nuevo_asunto = str(nuevo_asunto or "").strip()
@@ -1413,9 +1694,17 @@ def _registrar_envio_firma(folio, numero, nuevo_numero, nuevo_asunto):
         raise ValueError("El número y el asunto del nuevo oficio son obligatorios para enviarlo a firma.")
     if len(nuevo_numero) > 180 or len(nuevo_asunto) > 1000:
         raise ValueError("El número o el asunto excede la longitud permitida.")
-    hoja = _hoja_envios_firma_por_area(_area_activa_validada())
-    registros = hoja.get_all_records()
     identidad = (str(folio).strip(), str(numero).strip())
+    _verificar_consecutivo_global(
+        nuevo_numero, identidad_existente=identidad,
+        formato_obligatorio=formato_institucional)
+    # Los formatos propios de C.E.I./Tarjeta legados se validan por número exacto;
+    # cuando sí llevan la clave institucional, el consecutivo queda reservado.
+    _reservar_consecutivo_salida(nuevo_numero, folio, numero,
+                                 formato_obligatorio=formato_institucional)
+    hoja = _hoja_envios_firma_por_area(_area_activa_validada())
+    registros = _registros_hoja_como_texto(hoja,
+        {"Folio", "No. de oficio origen", "No. de oficio nuevo", "Asunto nuevo"})
     for registro in registros:
         anterior = (str(registro.get("Folio", "")).strip(),
                     str(registro.get("No. de oficio origen", "")).strip())
@@ -3238,19 +3527,13 @@ def mostrar_borradores_pendiente(folio, numero, responsable, compacto=False):
 # FUNCIONES DE BÚSQUEDA Y NORMALIZACIÓN
 # =========================================================
 
-@lru_cache(maxsize=4096)
-def _normalizar_texto_cacheado(texto):
-    """Normalización pura e inmutable, usada en filtros y listas repetidos."""
+def normalizar_texto(texto):
+    texto = str(texto or "").strip().lower()
     return "".join(
         caracter
         for caracter in unicodedata.normalize("NFD", texto)
         if unicodedata.category(caracter) != "Mn"
     )
-
-
-def normalizar_texto(texto):
-    # Convertir primero a str evita introducir en la caché listas o dicts no hashables.
-    return _normalizar_texto_cacheado(str(texto or "").strip().lower())
 
 
 def buscar_oficios(consulta):
@@ -3300,13 +3583,36 @@ def obtener_oficios_por_area(area):
         return pd.DataFrame()
 
 
-def guardar_oficio(datos):
+def guardar_oficio(datos, *, numero_salida_principal=False):
     exigir_sesion()
+    # «No. de oficio» puede ser un antecedente, incluso SIN folio. La bandera
+    # se activa ÚNICAMENTE si el formulario indica que este número es de SALIDA.
+    numero = str(datos[1] or "").strip()
     hoja = conectar_google_sheets()
-    hoja.append_row(
-        datos,
-        value_input_option="USER_ENTERED"
-    )
+    filas_vivas = _registros_hoja_como_texto(hoja, {"Folio", "No. de oficio"})
+    if any((str(r.get("Folio", "")).strip(), str(r.get("No. de oficio", "")).strip())
+           == (str(datos[0] or "").strip(), numero) for r in filas_vivas):
+        raise ValueError("Ese expediente ya existe con el mismo folio y número. "
+                         "Se necesita una identidad interna para registrar trámites "
+                         "diferentes que compartan ambos antecedentes.")
+    if numero_salida_principal:
+        _reservar_consecutivo_salida(numero, datos[0], numero)
+    # Un firmado preexistente puede registrarse con su número de salida en
+    # «Firmado» incluso si existe un folio/antecedente diferente.
+    if len(datos) > 10 and datos[10]:
+        try:
+            documentos = json.loads(datos[10])
+        except (ValueError, TypeError):
+            documentos = []
+        if isinstance(documentos, dict):
+            documentos = [documentos]
+        for documento in documentos if isinstance(documentos, list) else []:
+            if isinstance(documento, dict):
+                salida = _numero_institucional_en_nombre(documento.get("nombre", ""))
+                if salida and (salida != numero or not numero_salida_principal):
+                    _reservar_consecutivo_salida(
+                        salida, datos[0], numero, formato_obligatorio=False)
+    hoja.append_row(datos, value_input_option="USER_ENTERED")
     _invalidar_cache_documental(oficios=True)
 
 
@@ -3355,7 +3661,6 @@ def _eliminar_oficio_confirmado(folio, numero):
             hojas[nombre].delete_rows(indice)
     _invalidar_cache_documental(borradores=True, eventos=True, oficios=True)
     _leer_modalidades_por_area.clear()
-    _indice_modalidades_por_area.clear()
     # Comprobación de consistencia: ningún panel debe recuperar el expediente.
     for nombre, hoja in hojas.items():
         datos_restantes = hoja.get_all_values()
@@ -3509,12 +3814,21 @@ def actualizar_campo_oficio(folio_original, numero_original, columna, nuevo_valo
         if normalizar_texto(nuevo_valor) != normalizar_texto(responsable_actual):
             raise PermissionError("Solo los administradores pueden reasignar oficios.")
     if columna in ("Folio", "No. de oficio"):
+        nuevo_folio = (str(nuevo_valor).strip() if columna == "Folio"
+                       else str(folio_original).strip())
+        nuevo_numero = (str(nuevo_valor).strip() if columna == "No. de oficio"
+                        else str(numero_original).strip())
         for indice, fila in enumerate(valores[1:], start=2):
             if indice == fila_objetivo:
                 continue
-            valor = fila[col_destino].strip() if col_destino < len(fila) else ""
-            if valor == str(nuevo_valor).strip():
-                raise ValueError(f"Ya existe otro oficio con ese valor en {columna}.")
+            f = fila[col_folio].strip() if col_folio < len(fila) else ""
+            n = fila[col_numero].strip() if col_numero < len(fila) else ""
+            if (f, n) == (nuevo_folio, nuevo_numero):
+                raise ValueError("Ya existe un expediente con ese folio Y número; "
+                                 "el sistema todavía los utiliza juntos como identidad.")
+        # Proteger números institucionales editados como ID de una salida sin folio.
+        if columna == "No. de oficio" and not nuevo_folio:
+            _verificar_consecutivo_global(nuevo_numero)
     hoja.update_cell(fila_objetivo, col_destino + 1, nuevo_valor)
     _invalidar_cache_documental(oficios=True)
 
@@ -3593,6 +3907,22 @@ def guardar_edicion_pendiente(folio, numero, cambios):
     exigir_permiso_edicion(responsable)
     if _area_activa_validada() == "setf" and not puede_administrar_oficios_actual():
         raise PermissionError("Solo los administradores SETF pueden editar datos generales.")
+    # Si se modifica el nombre de un documento firmado, también se protege
+    # el consecutivo presente en ese nombre (incluidos nombres terminados en .pdf).
+    if "Firmado" in cambios:
+        try:
+            nuevos_firmados = json.loads(cambios["Firmado"])
+        except (TypeError, ValueError, json.JSONDecodeError):
+            nuevos_firmados = []
+        if isinstance(nuevos_firmados, dict):
+            nuevos_firmados = [nuevos_firmados]
+        for documento in nuevos_firmados if isinstance(nuevos_firmados, list) else []:
+            if isinstance(documento, dict):
+                salida = _numero_institucional_en_nombre(documento.get("nombre", ""))
+                if salida:
+                    with _candado_validacion_numeracion():
+                        _reservar_consecutivo_salida(salida, folio, numero,
+                                                     formato_obligatorio=False)
     from gspread.utils import rowcol_to_a1
     actualizaciones = []
     for columna, nuevo in cambios.items():
@@ -4008,27 +4338,11 @@ def _leer_modalidades_por_area(area):
     return _hoja_modalidades_por_area(area).get_all_records()
 
 
-@st.cache_data(ttl=25, max_entries=4, show_spinner=False)
-def _indice_modalidades_por_area(area):
-    """Índice de consulta de modalidades; evita recorrer toda la hoja por oficio.
-
-    Reutiliza la lectura existente y se invalida junto con ella tras escrituras.
-    """
-    indice = {}
-    for r in _leer_modalidades_por_area(area):
-        identidad = (str(r.get("Folio", "")).strip(),
-                     str(r.get("No. de oficio", "")).strip())
-        # Una eventual clave duplicada debe seguir devolviendo la PRIMERA fila,
-        # exactamente como hacía la búsqueda secuencial original.
-        indice.setdefault(identidad, r)
-    return indice
-
-
 def _modalidad_expediente(folio, numero):
     """Devuelve el registro auxiliar; ausencia equivale a trámite legado/ordinario."""
-    return _indice_modalidades_por_area(_area_activa_validada()).get(
-        (str(folio).strip(), str(numero).strip())
-    )
+    return next((r for r in _leer_modalidades()
+                 if str(r.get("Folio", "")).strip() == str(folio).strip()
+                 and str(r.get("No. de oficio", "")).strip() == str(numero).strip()), None)
 
 
 def _registrar_modalidad(folio, numero, tipo, tiene_antecedentes,
@@ -4047,7 +4361,6 @@ def _registrar_modalidad(folio, numero, tipo, tiene_antecedentes,
         identificador_sesion(), fecha, "", "", "",
     ], value_input_option="RAW")
     _leer_modalidades_por_area.clear()
-    _indice_modalidades_por_area.clear()
 
 
 # =========================================================
@@ -4113,8 +4426,8 @@ def _registrar_clasificacion_documental(filas):
 
 def _validar_numeros_pareja(folio_cei, numero_cei, numero_tarjeta, registros,
                            tipo_principal="Mensaje C.E.I"):
-    """Números únicos para el documento principal y su Tarjeta vinculada."""
-    if tipo_principal not in ("Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio"):
+    """Números únicos para C.E.I/Intersecretarial y su Tarjeta vinculada."""
+    if tipo_principal not in ("Mensaje C.E.I", "Intersecretarial"):
         raise ValueError("Tipo de documento no válido para el registro conjunto.")
     a, b = str(numero_cei).strip(), str(numero_tarjeta).strip()
     if not a or not b:
@@ -4125,8 +4438,12 @@ def _validar_numeros_pareja(folio_cei, numero_cei, numero_tarjeta, registros,
               for r in registros if str(r.get("No. de oficio", "")).strip()}
     if normalizar_texto(a) in vistos or normalizar_texto(b) in vistos:
         raise ValueError("Uno de los dos números ya existe en OFICIOS. Revisa ambos antes de guardar.")
-    if folio_cei and any(str(r.get("Folio", "")).strip() == folio_cei for r in registros):
-        raise ValueError("Ese folio ya está registrado en OFICIOS.")
+    # El folio es un antecedente general: puede compartirse entre trámites.
+    # La pareja (Folio, No. de oficio) sigue siendo identidad del expediente
+    # en el diseño legado y NO puede duplicarse sin ID interno independiente.
+    if (folio_cei, a) in {(str(r.get("Folio", "")).strip(),
+                           str(r.get("No. de oficio", "")).strip()) for r in registros}:
+        raise ValueError("Ese documento ya existe con el mismo folio y número.")
 
 
 def _guardar_pareja_cei_tarjeta(datos_cei, numero_tarjeta, enlace_tarjeta,
@@ -4139,7 +4456,7 @@ def _guardar_pareja_cei_tarjeta(datos_cei, numero_tarjeta, enlace_tarjeta,
     exigir_sesion()
     if _area_activa_validada() != "setf":
         raise PermissionError("El registro conjunto con Tarjeta solo está disponible en SETF.")
-    if tipo_principal not in ("Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio"):
+    if tipo_principal not in ("Mensaje C.E.I", "Intersecretarial"):
         raise ValueError("Tipo de documento no válido para el registro conjunto.")
     cei = list(datos_cei)
     folio, numero_cei = str(cei[0]).strip(), str(cei[1]).strip()
@@ -4162,9 +4479,20 @@ def _guardar_pareja_cei_tarjeta(datos_cei, numero_tarjeta, enlace_tarjeta,
     encabezados = hoja_oficios.row_values(1)
     if "Folio" not in encabezados or "No. de oficio" not in encabezados:
         raise ValueError("OFICIOS no tiene los encabezados esperados.")
-    filas_vivas = hoja_oficios.get_all_records()
+    filas_vivas = _registros_hoja_como_texto(hoja_oficios, {"Folio", "No. de oficio"})
     _validar_numeros_pareja(folio, numero_cei, numero_tarjeta, filas_vivas,
                            tipo_principal=tipo_principal)
+    # Si C.E.I./Tarjeta utilizan numeración institucional, ambos consecutivos
+    # deben ser distintos y no estar consumidos en DG, SETF u otros años.
+    partes_cei = _partes_oficio_institucional(numero_cei)
+    partes_tarjeta = _partes_oficio_institucional(numero_tarjeta)
+    if partes_cei and partes_tarjeta and partes_cei[1] == partes_tarjeta[1]:
+        raise ValueError("C.E.I./Intersecretarial y Tarjeta no pueden compartir consecutivo.")
+    for numero_salida in (numero_cei, numero_tarjeta):
+        _verificar_consecutivo_global(numero_salida, formato_obligatorio=False)
+    for folio_salida, numero_salida in ((folio, numero_cei), ("", numero_tarjeta)):
+        _reservar_consecutivo_salida(
+            numero_salida, folio_salida, numero_salida, formato_obligatorio=False)
     if any((str(r.get("Folio", "")).strip(), str(r.get("No. de oficio", "")).strip())
            in identidades for r in hoja_tipos.get_all_records()):
         raise ValueError("Estos documentos ya tienen clasificación. Actualiza el listado.")
@@ -4180,7 +4508,6 @@ def _guardar_pareja_cei_tarjeta(datos_cei, numero_tarjeta, enlace_tarjeta,
     try:
         hoja_modalidades.append_rows(filas_modalidades, value_input_option="RAW")
         _leer_modalidades_por_area.clear()
-        _indice_modalidades_por_area.clear()
     except Exception as error:
         raise RuntimeError("Los DOS documentos ya existen en OFICIOS, pero falló "
                            "MODALIDADES_TRAMITE. No registres de nuevo: solicita conciliación. "
@@ -4210,7 +4537,7 @@ def _agrupar_firmados_cei_tarjeta(lista, registros, mapa_tipos):
                        str(tipo.get("No. relacionado", "")).strip())
         otro = por_id.get(relacionado)
         otro_tipo = mapa_tipos.get(relacionado, {})
-        principales = ("Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio")
+        principales = ("Mensaje C.E.I", "Intersecretarial")
         tipo_actual = tipo.get("Tipo de documento")
         tipo_relacionado = otro_tipo.get("Tipo de documento")
         pareja_valida = ((tipo_actual in principales and tipo_relacionado == "Tarjeta")
@@ -4228,6 +4555,23 @@ def _agrupar_firmados_cei_tarjeta(lista, registros, mapa_tipos):
             salida.append(registro)
             vistos.add(identidad)
     return salida
+
+
+def _filtrar_firmados_editables(lista):
+    """Devuelve oficios firmados editables, incluso cuando la vista agrupa C.E.I. y Tarjeta.
+
+    El archivo SETF agrupa visualmente ciertos documentos como tuplas
+    (cei, tarjeta); el panel de fechas opera sobre registros individuales.
+    No modifica la agrupación visible ni los datos originales.
+    """
+    editables = []
+    for elemento in lista:
+        registros = elemento if isinstance(elemento, tuple) else (elemento,)
+        for registro in registros:
+            if (normalizar_texto(registro.get("Estatus", "")) == "firmado"
+                    and puede_editar_responsable(registro.get("Responsable", ""))):
+                editables.append(registro)
+    return editables
 
 
 def _actualizar_modalidad_directa(folio, numero, estado, observaciones=""):
@@ -4256,7 +4600,6 @@ def _actualizar_modalidad_directa(folio, numero, estado, observaciones=""):
     hoja.batch_update([{"range": rowcol_to_a1(fila, col), "values": [[valor]]}
                        for col, valor in cambios.items()], value_input_option="RAW")
     _leer_modalidades_por_area.clear()
-    _indice_modalidades_por_area.clear()
 
 
 def _autorizar_tramite_directo(folio, numero, autorizar, observaciones="", nuevo_numero="", nuevo_asunto=""):
@@ -4303,7 +4646,8 @@ def _formalizar_envio_firma_directo(folio, numero, nuevo_numero, nuevo_asunto):
                     and r[1].strip() == str(numero).strip()]
     if len(coincidentes) != 1 or coincidentes[0][2] != "Directo" or coincidentes[0][6] != "Autorizado para firma":
         raise ValueError("El trámite directo ya no espera formalización.")
-    _registrar_envio_firma(folio, numero, nuevo_numero, nuevo_asunto)
+    _registrar_envio_firma(folio, numero, nuevo_numero, nuevo_asunto,
+                           formato_institucional=False)
     _actualizar_oficio_flujo(folio, numero, {"Estatus": "En firma"}, formalizacion_responsable=True)
     _actualizar_datos_directo_revisor(folio, numero, "Autorizado para firma", "En firma")
     _registrar_evento_borrador(folio, numero, 0, ETAPA_FIRMA,
@@ -4340,7 +4684,6 @@ def _actualizar_datos_directo_revisor(folio, numero, estado_previo, estado_nuevo
     hoja.batch_update([{"range": rowcol_to_a1(fila, columna), "values": [[dato]]}
                        for columna, dato in cambios.items()], value_input_option="RAW")
     _leer_modalidades_por_area.clear()
-    _indice_modalidades_por_area.clear()
 
 
 def _guardar_resultado_directo(folio, numero, resultado, nombre="", url="", fecha=None, comentario=""):
@@ -4453,7 +4796,6 @@ def _setf_registrar_firmado_desde_bandeja(folio, numero, enlace, fecha, comentar
     # Se actualizan las listas compartidas y los indicadores solo después de guardar.
     _invalidar_cache_documental(oficios=True, borradores=True, eventos=True)
     _leer_modalidades_por_area.clear()
-    _indice_modalidades_por_area.clear()
 
 
 def _reenviar_tramite_directo(folio, numero, nombre, url):
@@ -4808,7 +5150,7 @@ def formulario_nuevo_oficio():
                     if not any((str(r.get("Folio", "")).strip(),
                                 str(r.get("No. de oficio origen", "")).strip()) == (pend[0], pend[1])
                                for r in _hoja_envios_firma_por_area("setf").get_all_records()):
-                        _registrar_envio_firma(*pend)
+                        _registrar_envio_firma(*pend, formato_institucional=False)
                     envios_pareja_pendientes.remove(pend)
                 except Exception as error:
                     st.error("No fue posible conciliar el envío: " + _mensaje_error_sheets(error))
@@ -4888,55 +5230,38 @@ def formulario_nuevo_oficio():
     # nuevos trámites directos desde este formulario.
     tramite_directo = False
     st.markdown("#### Identificación del documento")
-    # C.E.I., Intersecretarial y Tarjeta y oficio comparten un flujo de pareja:
-    # dos números y enlaces propios, con una Tarjeta vinculada.
-    # "Oficio" ordinario conserva su formato y comportamiento históricos.
+    # Intersecretarial utiliza exactamente el mismo flujo de Mensaje C.E.I:
+    # una captura, dos números, dos enlaces y una Tarjeta vinculada.
+    # "Oficio" mantiene su formato y comportamiento históricos.
     tipo_visible = (
-        st.selectbox("Tipo de documento", ["Oficio", "Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio"],
+        st.selectbox("Tipo de documento", ["Oficio", "Mensaje C.E.I", "Intersecretarial"],
                      key=f"tipo_documento_{version}",
-                     help="Mensaje C.E.I, Intersecretarial y Tarjeta y oficio registran dos documentos vinculados en una sola captura.")
+                     help="Mensaje C.E.I e Intersecretarial se registran con su Tarjeta en una sola captura.")
         if _area_activa_validada() == "setf" else "Oficio"
     )
-    es_par_cei = tipo_visible in ("Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio")
+    es_par_cei = tipo_visible in ("Mensaje C.E.I", "Intersecretarial")
     tipo_documento = tipo_visible
-    etiqueta_principal_par = ("Oficio" if tipo_visible == "Tarjeta y oficio" else tipo_visible)
+    etiqueta_principal_par = tipo_visible if es_par_cei else "Oficio"
     if es_par_cei:
-        st.caption(f"Los números propios de {etiqueta_principal_par} y su Tarjeta "
-                   "se capturan abajo. Si no existe un oficio recibido como antecedente, "
-                   "no es necesario capturar folio ni número de entrada.")
-        # Para C.E.I. e Intersecretarial, esta casilla controla TODOS los
-        # antecedentes, incluido el oficio recibido inmediato. No es un
-        # indicador de documentos adicionales como en el flujo ordinario.
-        tiene_antecedentes = st.checkbox(
-            "Este expediente tiene antecedentes anteriores", value=False,
-            key=f"tiene_antecedentes_{version}",
-            help="Marca esta opción solo cuando exista un oficio recibido "
-                 "u otro documento anterior que deba vincularse.",
-        )
-        if tiene_antecedentes:
-            tiene_folio = st.checkbox(
-                "El oficio recibido tiene folio", value=True,
-                key=f"tiene_folio_{version}",
-                help="Indica si el oficio antecedente cuenta con folio.",
-            )
-        else:
-            tiene_folio = False
-            st.caption("Sin antecedentes: el folio, número y enlace del oficio "
-                       "recibido no se solicitarán ni guardarán.")
-    else:
-        # Conservar intacto el comportamiento histórico de Oficio ordinario.
-        tiene_folio = st.checkbox(
-            "Este oficio tiene folio", value=True,
-            key=f"tiene_folio_{version}",
-            help="Si no existe folio, el expediente se identifica por el número del documento.",
-        )
-        tiene_antecedentes = st.checkbox(
-            "Este oficio tiene antecedentes anteriores", value=True,
-            key=f"tiene_antecedentes_{version}",
-            help="Indica si agregarás documentos anteriores al oficio recibido. "
-                 "El oficio recibido se vincula automáticamente con su enlace, "
-                 "independientemente de esta casilla.",
-        )
+        st.caption(f"El folio y el No. de oficio recibido identifican el antecedente. "
+                   f"Los números propios de {etiqueta_principal_par} y de su Tarjeta "
+                   "se capturan abajo y son distintos. El resto de los datos se comparte.")
+    tiene_folio = st.checkbox(
+        ("El oficio recibido tiene folio" if es_par_cei else
+         "Este oficio tiene folio"), value=True,
+        key=f"tiene_folio_{version}",
+        help="Si no existe folio, el expediente se identifica por el número del documento.",
+    )
+    tiene_antecedentes = st.checkbox(
+        "Este expediente tiene antecedentes anteriores" if es_par_cei
+        else "Este oficio tiene antecedentes anteriores", value=True,
+        key=f"tiene_antecedentes_{version}",
+        help=("Indica si agregarás documentos anteriores al oficio recibido. "
+              "El oficio recibido se vincula automáticamente con su enlace, "
+              "independientemente de esta casilla." if not es_par_cei
+              else "El oficio recibido se incorpora como antecedente inmediato; marca esta opción "
+                   "si existen documentos anteriores adicionales."),
+    )
     # Caso especial: el oficio aún no tiene folio ni antecedentes. El número
     # definitivo de salida se captura en «Oficio que saldrá firmado» más abajo.
     # Sigue siendo un trámite ORDINARIO, sin saltar las etapas de revisión/firma.
@@ -5000,19 +5325,16 @@ def formulario_nuevo_oficio():
                 st.caption("No aplica · expediente sin folio")
         with col2:
             if es_par_cei:
-                # La identidad de entrada SOLO se solicita si hay antecedentes.
-                # El número propio del C.E.I./Intersecretarial se captura abajo.
-                numero = ""
-                if tiene_antecedentes:
-                    numero_oficio_recibido = st.text_input(
-                        "No. de oficio recibido (antecedente)",
-                        key=f"numero_oficio_antecedente_{version}",
-                        placeholder="Ej. 0002",
-                        help="Oficio recibido al que se responde con el Mensaje o Intersecretarial. "
-                             "No sustituye al número único del documento de salida.",
-                    ).strip()
-                else:
-                    st.caption("Sin oficio recibido como antecedente")
+                # Identidad de ENTRADA: oficio al que contestamos. Es diferente
+                # de los números de salida del Mensaje/Intersecretarial y Tarjeta.
+                numero = ""  # El número de salida se captura abajo.
+                numero_oficio_recibido = st.text_input(
+                    "No. de oficio recibido (antecedente)",
+                    key=f"numero_oficio_antecedente_{version}",
+                    placeholder="Ej. 0002",
+                    help="Oficio recibido al que se responde con el Mensaje o Intersecretarial. "
+                         "No sustituye al número único del documento de salida.",
+                ).strip()
             else:
                 numero = st.text_input("No. de oficio", key=f"numero_{version}")
         with col3:
@@ -5142,7 +5464,7 @@ def formulario_nuevo_oficio():
     # También se usa en Mensaje C.E.I / Intersecretarial. El vínculo se
     # convierte en primer antecedente, sin duplicar un archivo en Drive.
     enlace_oficio_recibido = ""
-    if not registro_solo_numero_salida and (not es_par_cei or tiene_antecedentes):
+    if not registro_solo_numero_salida:
         st.markdown("**▣ Oficio recibido · antecedente inmediato**")
         enlace_oficio_recibido = st.text_input(
             "Enlace de Google Drive del oficio recibido (opcional)",
@@ -5449,10 +5771,9 @@ def formulario_nuevo_oficio():
                 "Enlace del oficio (Drive)", key=f"directo_url_{version}",
                 placeholder="https://drive.google.com/...")
 
-    # Sin antecedentes para C.E.I./Intersecretarial: no mostrar el bloque
-    # ni conservar documentos anteriores guardados en el estado del formulario.
-    # El caso sin folio ni antecedentes de Oficio ordinario se mantiene.
-    if registro_solo_numero_salida or (es_par_cei and not tiene_antecedentes):
+    # Sin folio y sin antecedentes: ocultar también el bloque vacío de
+    # antecedentes; anexos continúa disponible si algún expediente los requiere.
+    if registro_solo_numero_salida:
         antecedentes = []
         st.markdown("**Anexos (opcionales)**")
         anexos = documentos_formulario(f"anexos_{version}")
@@ -5507,7 +5828,7 @@ def formulario_nuevo_oficio():
     # Preservar la identidad del documento recibido aun cuando el PDF no esté
     # vinculado todavía. No se consulta ni sube nada adicional a Google Drive.
     numero_entrada = numero_oficio_recibido if es_par_cei else numero
-    if (not es_par_cei or tiene_antecedentes) and (enlace_oficio_recibido or (es_par_cei and numero_oficio_recibido)):
+    if enlace_oficio_recibido or (es_par_cei and numero_oficio_recibido):
         antecedentes = _antecedentes_con_recibido(
             numero_entrada, enlace_oficio_recibido, antecedentes,
             conservar_sin_enlace=es_par_cei)
@@ -5534,7 +5855,7 @@ def formulario_nuevo_oficio():
     # =====================================================
 
     if st.button(
-        (("Guardar Tarjeta y oficio" if tipo_visible == "Tarjeta y oficio" else f"Guardar {etiqueta_principal_par} y Tarjeta") if es_par_cei else "Guardar documento"),
+        f"Guardar {etiqueta_principal_par} y Tarjeta" if es_par_cei else "Guardar documento",
         key="guardar_nuevo_oficio",
         use_container_width=True,
         type="primary"
@@ -5548,7 +5869,7 @@ def formulario_nuevo_oficio():
                 else "Debes capturar el número de oficio."
             )
             return
-        if es_par_cei and tiene_antecedentes and enlace_oficio_recibido and not numero_oficio_recibido:
+        if es_par_cei and enlace_oficio_recibido and not numero_oficio_recibido:
             st.error("Captura el No. de oficio recibido para identificar su antecedente.")
             return
         if enlace_oficio_recibido:
@@ -5565,7 +5886,7 @@ def formulario_nuevo_oficio():
                 st.error("Debes capturar el número único de Tarjeta.")
                 return
             if normalizar_texto(numero_tarjeta) == normalizar_texto(numero):
-                st.error(f"El número de {etiqueta_principal_par} y el de Tarjeta deben ser diferentes.")
+                st.error(f"{etiqueta_principal_par} y Tarjeta deben llevar números diferentes.")
                 return
             # Si se agrega cualquiera de los dos enlaces, debe ser una URL
             # válida de Drive. Ambos enlaces pueden quedar pendientes mientras
@@ -5614,177 +5935,179 @@ def formulario_nuevo_oficio():
                          "para el oficio principal.")
                 return
 
+        from contextlib import nullcontext
+        # Entre la comprobación y la escritura no puede intercalarse otra
+        # salida de esta misma instancia del servidor.
+        requiere_reserva = (registro_solo_numero_salida or es_en_firma or es_par_cei
+                           or (es_firmado and bool(_numero_institucional_en_nombre(nombre_firmado))))
         try:
-            with st.spinner("Guardando oficio en Google Sheets..."):
+            with (_candado_validacion_numeracion() if requiere_reserva else nullcontext()):
+                with st.spinner("Guardando oficio en Google Sheets..."):
 
-                # Consultar registros existentes
-                existentes = obtener_oficios()
+                    # Consultar registros existentes
+                    existentes = obtener_oficios()
 
-                # Verificar identidad sin confundir todos los folios vacíos.
-                # No inventar un folio artificial: el número de oficio distingue
-                # los expedientes que carecen de él.
-                if not existentes.empty:
-                    if "Folio" in existentes.columns and folio.strip():
-                        if folio.strip() in existentes["Folio"].fillna("").astype(str).str.strip().values:
-                            st.error("Ya existe un oficio registrado con ese folio.")
-                            return
-                    if "No. de oficio" in existentes.columns:
-                        numeros = existentes["No. de oficio"].fillna("").astype(str).str.strip()
-                        folios = (existentes["Folio"].fillna("").astype(str).str.strip()
-                                  if "Folio" in existentes.columns else None)
-                        # Para nuevos oficios sin folio, la referencia debe ser
-                        # inequívoca aun si otro registro sí tiene folio.
-                        if not folio.strip() and numero.strip() in numeros.values:
-                            st.error("Ya existe un expediente con ese número de oficio. "
-                                     "Revísalo antes de guardar un registro sin folio.")
-                            return
-                        if folios is not None and ((numeros == numero.strip()) &
-                                                   (folios == folio.strip())).any():
-                            st.error("Ese oficio ya está registrado.")
-                            return
-
-                # La validación conjunta de ambos números se ejecuta con lectura
-                # fresca de OFICIOS dentro de _guardar_pareja_cei_tarjeta.
-
-                # Verificar que existe la hoja auxiliar antes de registrar en OFICIOS.
-                # No cambia las 12 columnas originales.
-                _hoja_modalidades()
-                if _modalidad_expediente(folio.strip(), numero.strip()):
-                    st.error("Este número de oficio ya tiene modalidad registrada.")
-                    return
-
-                # Preparar información
-                proyecto_str = str(proyecto) if proyecto else ""
-                # Sin antecedentes en C.E.I./Intersecretarial: forzar
-                # valores vacíos incluso si hubo entradas en un rerun anterior.
-                if es_par_cei and not tiene_antecedentes:
-                    folio = ""
-                    numero_oficio_recibido = ""
-                    enlace_oficio_recibido = ""
-                    antecedentes = []
-                datos = [
-                    folio.strip(),
-                    numero.strip(),
-                    asunto.strip(),
-                    proyecto_str,
-                    responsable.strip(),
-                    estatus,
-                    fecha_recepcion.isoformat()
-                        if fecha_recepcion else "",
-                    fecha_entrega.isoformat()
-                        if es_firmado and fecha_entrega else "",
-                    json.dumps(
-                        antecedentes,
-                        ensure_ascii=False
-                    ),
-                    json.dumps(
-                        anexos,
-                        ensure_ascii=False
-                    ),
-                    firmado,
-                    observaciones.strip()
-                ]
-
-                if es_par_cei:
-                    # Registrar ambos números en una sola captura. Los datos
-                    # documentales comunes se referencian, no se suben dos veces a Drive.
-                    try:
-                        identidades_pareja = _guardar_pareja_cei_tarjeta(
-                            datos, numero_tarjeta, enlace_tarjeta, tiene_antecedentes,
-                            tipo_principal=tipo_documento)
-                    except Exception as error:
-                        st.error("No se pudo completar el alta conjunta: " + _mensaje_error_sheets(error))
-                        return
-                    if es_en_firma:
-                        # Las dos salidas se registran por separado, porque son
-                        # documentos con números únicos aunque viajen juntos.
-                        pendientes = [
-                            (identidades_pareja[0][0], identidades_pareja[0][1],
-                             numero_envio_firma.strip(), asunto_envio_firma.strip()),
-                            (identidades_pareja[1][0], identidades_pareja[1][1],
-                             numero_tarjeta.strip(), asunto_envio_firma.strip()),
-                        ]
-                        st.session_state["alta_envios_par_pendientes"] = pendientes
-                        # El control de reintento está arriba del formulario.
-                        for pend in pendientes.copy():
-                            try:
-                                _registrar_envio_firma(*pend)
-                                st.session_state["alta_envios_par_pendientes"].remove(pend)
-                            except Exception as error:
-                                st.error("Ambos documentos fueron registrados, pero no se pudo "
-                                         "completar el envío a firma. No repitas el alta; "
-                                         "utiliza el reintento arriba del formulario. "
-                                         + _mensaje_error_sheets(error))
+                    # Verificar identidad sin confundir todos los folios vacíos.
+                    # No inventar un folio artificial: el número de oficio distingue
+                    # los expedientes que carecen de él.
+                    if not existentes.empty:
+                        # Los folios recibidos son antecedentes y pueden repetirse,
+                        # incluso cuando se usan para trámites diferentes.
+                        if "No. de oficio" in existentes.columns:
+                            numeros = existentes["No. de oficio"].fillna("").astype(str).str.strip()
+                            folios = (existentes["Folio"].fillna("").astype(str).str.strip()
+                                      if "Folio" in existentes.columns else None)
+                            # Para nuevos oficios sin folio, la referencia debe ser
+                            # inequívoca aun si otro registro sí tiene folio.
+                            if not folio.strip() and numero.strip() in numeros.values:
+                                st.error("Ya existe un expediente con ese número de oficio. "
+                                         "Revísalo antes de guardar un registro sin folio.")
                                 return
-                        st.session_state.pop("alta_envios_par_pendientes", None)
-                    st.session_state.oficio_guardado = True
-                    st.session_state.version_formulario += 1
-                    st.rerun()
-                    return
+                            if folios is not None and ((numeros == numero.strip()) &
+                                                       (folios == folio.strip())).any():
+                                st.error("Ya existe un trámite con ese mismo folio y número recibido. "
+                                     "El sistema todavía usa ambos datos como identidad interna; "
+                                     "no se puede duplicar esa pareja sin migrar los expedientes.")
+                                return
 
-                # Validación anticipada de la hoja de envíos antes de crear el expediente.
-                # Así se evita guardar un alta cuyos datos de firma ya están ocupados.
-                if es_en_firma:
-                    for envio in _leer_envios_firma():
-                        if normalizar_texto(envio.get("No. de oficio nuevo", "")) == normalizar_texto(numero_envio_firma):
-                            st.error("Este número de oficio enviado a firma ya está registrado en esta mesa.")
+                    # La validación conjunta de ambos números se ejecuta con lectura
+                    # fresca de OFICIOS dentro de _guardar_pareja_cei_tarjeta.
+
+                    # Verificar que existe la hoja auxiliar antes de registrar en OFICIOS.
+                    # No cambia las 12 columnas originales.
+                    _hoja_modalidades()
+                    if _modalidad_expediente(folio.strip(), numero.strip()):
+                        st.error("Este número de oficio ya tiene modalidad registrada.")
+                        return
+
+                    # Preparar información
+                    proyecto_str = str(proyecto) if proyecto else ""
+                    datos = [
+                        folio.strip(),
+                        numero.strip(),
+                        asunto.strip(),
+                        proyecto_str,
+                        responsable.strip(),
+                        estatus,
+                        fecha_recepcion.isoformat()
+                            if fecha_recepcion else "",
+                        fecha_entrega.isoformat()
+                            if es_firmado and fecha_entrega else "",
+                        json.dumps(
+                            antecedentes,
+                            ensure_ascii=False
+                        ),
+                        json.dumps(
+                            anexos,
+                            ensure_ascii=False
+                        ),
+                        firmado,
+                        observaciones.strip()
+                    ]
+
+                    if es_par_cei:
+                        # Registrar ambos números en una sola captura. Los datos
+                        # documentales comunes se referencian, no se suben dos veces a Drive.
+                        try:
+                            identidades_pareja = _guardar_pareja_cei_tarjeta(
+                                datos, numero_tarjeta, enlace_tarjeta, tiene_antecedentes,
+                                tipo_principal=tipo_documento)
+                        except Exception as error:
+                            st.error("No se pudo completar el alta conjunta: " + _mensaje_error_sheets(error))
                             return
+                        if es_en_firma:
+                            # Las dos salidas se registran por separado, porque son
+                            # documentos con números únicos aunque viajen juntos.
+                            pendientes = [
+                                (identidades_pareja[0][0], identidades_pareja[0][1],
+                                 numero_envio_firma.strip(), asunto_envio_firma.strip()),
+                                (identidades_pareja[1][0], identidades_pareja[1][1],
+                                 numero_tarjeta.strip(), asunto_envio_firma.strip()),
+                            ]
+                            st.session_state["alta_envios_par_pendientes"] = pendientes
+                            # El control de reintento está arriba del formulario.
+                            for pend in pendientes.copy():
+                                try:
+                                    _registrar_envio_firma(*pend, formato_institucional=False)
+                                    st.session_state["alta_envios_par_pendientes"].remove(pend)
+                                except Exception as error:
+                                    st.error("Ambos documentos fueron registrados, pero no se pudo "
+                                             "completar el envío a firma. No repitas el alta; "
+                                             "utiliza el reintento arriba del formulario. "
+                                             + _mensaje_error_sheets(error))
+                                    return
+                            st.session_state.pop("alta_envios_par_pendientes", None)
+                        st.session_state.oficio_guardado = True
+                        st.session_state.version_formulario += 1
+                        st.rerun()
+                        return
 
-                # Registrar el oficio y su modalidad. Son dos hojas de un mismo libro;
-                # si la segunda escritura falla se muestra una advertencia específica
-                # para conciliar sin volver a duplicar el oficio.
-                guardar_oficio(datos)
-                try:
-                    _registrar_modalidad(
-                        folio.strip(), numero.strip(),
-                        "Directo" if tramite_directo else "Ordinario",
-                        bool(antecedentes), nombre_principal.strip(), url_principal.strip(),
-                    )
-                except Exception as error:
-                    st.error("El oficio quedó guardado en OFICIOS, pero falló el registro "
-                             "de modalidad. No lo captures otra vez: solicita la "
-                             "conciliación de MODALIDADES_TRAMITE al administrador. "
-                             f"Detalle: {error}")
-                    return
-                if _area_activa_validada() == "setf":
+                    # Validar FRESCO contra AMBOS libros y TODOS los años.
+                    # El oficio recibido es antecedente, NO un número de salida.
+                    if es_en_firma:
+                        _verificar_consecutivo_global(numero_envio_firma)
+
+                    # La salida ya asignada se deja reservada ANTES de guardar la
+                    # fila del antecedente; no se vuelve a usar si falla Sheets.
+                    if es_en_firma and not registro_solo_numero_salida:
+                        _reservar_consecutivo_salida(
+                            numero_envio_firma, folio.strip(), numero.strip())
+
+                    # Registrar el oficio y su modalidad. Son dos hojas de un mismo libro;
+                    # si la segunda escritura falla se muestra una advertencia específica
+                    # para conciliar sin volver a duplicar el oficio.
+                    guardar_oficio(datos, numero_salida_principal=registro_solo_numero_salida)
                     try:
-                        _registrar_clasificacion_documental(
-                            _filas_tipos_documentales(
-                                [(folio.strip(), numero.strip())], tipo_documento))
+                        _registrar_modalidad(
+                            folio.strip(), numero.strip(),
+                            "Directo" if tramite_directo else "Ordinario",
+                            bool(antecedentes), nombre_principal.strip(), url_principal.strip(),
+                        )
                     except Exception as error:
-                        st.warning("El documento ya se guardó en OFICIOS. No vuelvas "
-                                   "a registrarlo. Su clasificación auxiliar quedó "
-                                   "pendiente de conciliación: " + str(error))
+                        st.error("El oficio quedó guardado en OFICIOS, pero falló el registro "
+                                 "de modalidad. No lo captures otra vez: solicita la "
+                                 "conciliación de MODALIDADES_TRAMITE al administrador. "
+                                 f"Detalle: {error}")
+                        return
+                    if _area_activa_validada() == "setf":
+                        try:
+                            _registrar_clasificacion_documental(
+                                _filas_tipos_documentales(
+                                    [(folio.strip(), numero.strip())], tipo_documento))
+                        except Exception as error:
+                            st.warning("El documento ya se guardó en OFICIOS. No vuelvas "
+                                       "a registrarlo. Su clasificación auxiliar quedó "
+                                       "pendiente de conciliación: " + str(error))
 
-            # El envío se registra después de guardar el expediente, utilizando
-            # el mismo registro y sello horario que alimenta los indicadores.
-            if es_en_firma:
-                try:
-                    _registrar_envio_firma(
-                        folio.strip(), numero.strip(),
-                        numero_envio_firma.strip(), asunto_envio_firma.strip(),
-                    )
-                except Exception as error:
-                    st.session_state.alta_envio_firma_pendiente = {
-                        "area": _area_activa_validada(),
-                        "folio": folio.strip(), "numero": numero.strip(),
-                        "nuevo_numero": numero_envio_firma.strip(),
-                        "nuevo_asunto": asunto_envio_firma.strip(),
-                    }
-                    st.error(
-                        "El oficio se guardó en OFICIOS, pero no se pudo registrar "
-                        "el envío a firma. No lo captures otra vez; utiliza el botón "
-                        "de reintento que aparecerá arriba. Detalle: "
-                        + _mensaje_error_sheets(error)
-                    )
-                    return
+                # El envío se registra después de guardar el expediente, utilizando
+                # el mismo registro y sello horario que alimenta los indicadores.
+                if es_en_firma:
+                    try:
+                        _registrar_envio_firma(
+                            folio.strip(), numero.strip(),
+                            numero_envio_firma.strip(), asunto_envio_firma.strip(),
+                        )
+                    except Exception as error:
+                        st.session_state.alta_envio_firma_pendiente = {
+                            "area": _area_activa_validada(),
+                            "folio": folio.strip(), "numero": numero.strip(),
+                            "nuevo_numero": numero_envio_firma.strip(),
+                            "nuevo_asunto": asunto_envio_firma.strip(),
+                        }
+                        st.error(
+                            "El oficio se guardó en OFICIOS, pero no se pudo registrar "
+                            "el envío a firma. No lo captures otra vez; utiliza el botón "
+                            "de reintento que aparecerá arriba. Detalle: "
+                            + _mensaje_error_sheets(error)
+                        )
+                        return
 
-            # Reiniciar formulario únicamente
-            # después de completar el guardado
-            st.session_state.oficio_guardado = True
-            st.session_state.version_formulario += 1
+                # Reiniciar formulario únicamente
+                # después de completar el guardado
+                st.session_state.oficio_guardado = True
+                st.session_state.version_formulario += 1
 
-            st.rerun()
+                st.rerun()
 
         except Exception as error:
             st.error(
@@ -5922,6 +6245,12 @@ def _modificar_vinculos(folio, numero, categoria, accion, *, indice=None,
     else:
         nuevo = None
         actuales.pop(indice)
+    if categoria == "Firmado" and nuevo:
+        clave = _numero_institucional_en_nombre(nuevo.get("nombre", ""))
+        if clave:
+            with _candado_validacion_numeracion():
+                _reservar_consecutivo_salida(clave, folio, numero,
+                                             formato_obligatorio=False)
     # Registrar primero la intención de cambio y su estado anterior para auditoría.
     eventos = _hoja_eventos_vinculos()
     fecha = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -7568,7 +7897,8 @@ _setf_dialogo_descarga_word = (
 )
 
 
-def _setf_boton_descarga_word_firma(folio, numero, word, token, *, en_dialogo=False):
+def _setf_boton_descarga_word_firma(folio, numero, word, token, *, en_dialogo=False,
+                                      etiqueta_boton="⬇ Descargar Word"):
     """Descarga privada bajo demanda, sin prefetch masivo.
 
     En Firmados el segundo paso se presenta en un diálogo para que no
@@ -7588,7 +7918,7 @@ def _setf_boton_descarga_word_firma(folio, numero, word, token, *, en_dialogo=Fa
     clave_preparado = "setf_word_firma_preparado"
     clave_boton = f"setf_word_firma_preparar_{token}"
     boton_pulsado = st.button(
-        "⬇ Descargar Word", key=clave_boton,
+        etiqueta_boton, key=clave_boton,
         help=f"Descargar versión V{version:02d} enviada a firma: {nombre}",
         use_container_width=True,
     )
@@ -8071,51 +8401,103 @@ def mostrar_mis_pendientes():
             vista_actual = "Mis pendientes"
             st.session_state["setf_pend_vista"] = vista_actual
         st.markdown("""<style>
-        /* Solo SETF y exclusivamente el selector de este módulo. */
-        [class*="st-key-setf_pend_btn_mis"] button,
-        [class*="st-key-setf_pend_btn_mesa"] button {
-            min-height: 56px !important;
-            border-radius: 12px !important;
-            font-size: 15px !important;
-            font-weight: 740 !important;
-            letter-spacing: .05px !important;
-            box-shadow: 0 3px 10px rgba(27,43,50,.08) !important;
-            border: 1px solid #D1C0AB !important;
-            transition: background-color .15s, border-color .15s, box-shadow .15s !important;
+        /* V13.4: tarjetas selectoras SETF, con las acciones integradas. */
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-switch-title {
+            display:flex !important; align-items:center !important; gap:10px !important;
+            font-size:20px !important; font-weight:830 !important;
+            letter-spacing:.2px !important; color:#142d43 !important;
+            text-transform:none !important; margin:0 0 4px !important;
         }
-        [class*="st-key-setf_pend_btn_mis"] button[kind="primary"],
-        [class*="st-key-setf_pend_btn_mesa"] button[kind="primary"] {
-            background: #263F47 !important;
-            color: #FFFFFF !important;
-            border-color: #C6A16E !important;
-            box-shadow: 0 5px 16px rgba(24,50,57,.19) !important;
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-switch-title::before {
+            content:"";display:block;background:#c79a4e;width:4px;height:21px;border-radius:5px;
         }
-        [class*="st-key-setf_pend_btn_mis"] button[kind="secondary"],
-        [class*="st-key-setf_pend_btn_mesa"] button[kind="secondary"] {
-            background: #FBF8F2 !important;
-            color: #253F47 !important;
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-switch-sub {
+            color:#566a76 !important; font-size:12.5px !important; margin:0 0 9px !important;
         }
-        [class*="st-key-setf_pend_btn_mis"] button:hover,
-        [class*="st-key-setf_pend_btn_mesa"] button:hover {
-            border-color: #B88E55 !important;
-            box-shadow: 0 7px 18px rgba(31,45,50,.15) !important;
+        .stMainBlockContainer:has(.setf-pend-switch-title) div[class*="st-key-setf_pend_selector_"] {
+            min-height:94px !important; height:auto !important;
+            padding:16px 20px !important; border-radius:14px !important;
+            border:1px solid #d8c4a5 !important;
+            background:linear-gradient(125deg,#fffdf9,#fbf8f2) !important;
+            box-shadow:0 6px 17px rgba(23,48,61,.06) !important;
+            box-sizing:border-box !important;
         }
-        .setf-pend-switch-title {margin:0 0 3px !important;}
-        .setf-pend-switch-sub {margin:0 0 10px !important;}
+        .stMainBlockContainer:has(.setf-pend-switch-title) div[class*="st-key-setf_pend_selector_mis_activa"],
+        .stMainBlockContainer:has(.setf-pend-switch-title) div[class*="st-key-setf_pend_selector_mesa_activa"] {
+            background:linear-gradient(112deg,#092a3a,#145568) !important;
+            border-color:#c9a36a !important;
+            box-shadow:0 7px 18px rgba(13,45,63,.18) !important;
+        }
+        .setf-pend-choice {display:flex;align-items:center;gap:13px;min-width:0;}
+        .setf-pend-choice-icon {
+            width:48px;height:48px;min-width:48px;border-radius:50%;
+            display:flex;align-items:center;justify-content:center;
+            background:#f1e5d3;border:1px solid #e2c9a4;
+            font-size:23px;color:#936028;
+        }
+        div[class*="st-key-setf_pend_selector_"][class*="_activa"] .setf-pend-choice-icon {
+            background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.5);color:#fff;
+        }
+        .setf-pend-choice-content {border-left:2px solid #c6a068;padding-left:14px;min-width:0;}
+        .setf-pend-choice-title {color:#172f45;font-size:18px;font-weight:800;line-height:1.2;margin:0 0 5px;}
+        .setf-pend-choice-desc {color:#64737b;font-size:12.5px;line-height:1.4;margin:0;}
+        div[class*="st-key-setf_pend_selector_"][class*="_activa"] .setf-pend-choice-title {color:#fff;}
+        div[class*="st-key-setf_pend_selector_"][class*="_activa"] .setf-pend-choice-desc {color:#e2eef1;}
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_selector_"] [data-testid="stHorizontalBlock"] {
+            align-items:center !important;gap:10px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_selector_"] [data-testid="stButton"] button {
+            min-height:38px !important;height:38px !important;border-radius:9px !important;
+            background:#fbf7f0 !important;border:1px solid #bb925b !important;
+            color:#745127 !important;font-size:12.5px !important;font-weight:750 !important;
+            box-shadow:none !important;padding:4px 9px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_selector_"][class*="_activa"] [data-testid="stButton"] button {
+            background:linear-gradient(145deg,#ebc17a,#cda052) !important;
+            border-color:#e3b96d !important;color:#1b2f36 !important;
+        }
+        @media(max-width:980px) {
+            .setf-pend-choice-title {font-size:16px;}
+            .setf-pend-choice-desc {font-size:11px;}
+            .setf-pend-choice-icon {width:40px;height:40px;min-width:40px;}
+            .stMainBlockContainer:has(.setf-pend-switch-title)
+              div[class*="st-key-setf_pend_selector_"] {padding:12px !important;}
+        }
         </style>""", unsafe_allow_html=True)
         boton_mis, boton_mesa = st.columns(2, gap="small")
         with boton_mis:
-            if st.button("▤  Mis pendientes",
-                         key="setf_pend_btn_mis", use_container_width=True,
-                         type="primary" if vista_actual == "Mis pendientes" else "secondary"):
-                st.session_state["setf_pend_vista"] = "Mis pendientes"
-                st.rerun()
+            seleccionado = vista_actual == "Mis pendientes"
+            with st.container(key="setf_pend_selector_mis_" + ("activa" if seleccionado else "normal")):
+                contenido, accion = st.columns([4.8, 1.15], gap="small", vertical_alignment="center")
+                with contenido:
+                    st.markdown(
+                        '<div class="setf-pend-choice"><span class="setf-pend-choice-icon">▤</span>'
+                        '<div class="setf-pend-choice-content"><div class="setf-pend-choice-title">Mis pendientes</div>'
+                        '<p class="setf-pend-choice-desc">Revisión y seguimiento de tus expedientes asignados.</p>'
+                        '</div></div>', unsafe_allow_html=True,
+                    )
+                with accion:
+                    if st.button("Abrir vista ›", key="setf_pend_btn_mis", use_container_width=True):
+                        st.session_state["setf_pend_vista"] = "Mis pendientes"
+                        st.rerun()
         with boton_mesa:
-            if st.button("♧  Pendientes de la mesa",
-                         key="setf_pend_btn_mesa", use_container_width=True,
-                         type="primary" if vista_actual == "Pendientes de la mesa" else "secondary"):
-                st.session_state["setf_pend_vista"] = "Pendientes de la mesa"
-                st.rerun()
+            seleccionado = vista_actual == "Pendientes de la mesa"
+            with st.container(key="setf_pend_selector_mesa_" + ("activa" if seleccionado else "normal")):
+                contenido, accion = st.columns([4.8, 1.15], gap="small", vertical_alignment="center")
+                with contenido:
+                    st.markdown(
+                        '<div class="setf-pend-choice"><span class="setf-pend-choice-icon">♧</span>'
+                        '<div class="setf-pend-choice-content"><div class="setf-pend-choice-title">Pendientes de la mesa</div>'
+                        '<p class="setf-pend-choice-desc">Consulta compartida de expedientes activos de SETF.</p>'
+                        '</div></div>', unsafe_allow_html=True,
+                    )
+                with accion:
+                    if st.button("Abrir vista ›", key="setf_pend_btn_mesa", use_container_width=True):
+                        st.session_state["setf_pend_vista"] = "Pendientes de la mesa"
+                        st.rerun()
         if vista_actual == "Pendientes de la mesa":
             _setf_vista_pendientes_generales()
             return
@@ -8125,12 +8507,12 @@ def mostrar_mis_pendientes():
     st.markdown("""<style>
       @media (min-width: 1050px) {
         html body .stMainBlockContainer:has(.pend-hero) .pend-hero {
-          margin-top: -59px !important;
+          margin-top: 0 !important;
         }
       }
       @media (min-width: 720px) and (max-width: 1049px) {
         html body .stMainBlockContainer:has(.pend-hero) .pend-hero {
-          margin-top: -42px !important;
+          margin-top: 0 !important;
         }
       }
       @media (max-width: 719px) {
@@ -8248,6 +8630,21 @@ def mostrar_mis_pendientes():
     if puede_gestionar_borradores() or puede_realizar_revision_final():
         etiquetas.append("Por revisar")
     etiquetas.append("En proceso de firma")
+    # V13.4: indicadores descriptivos derivados únicamente de lo ya consultado.
+    # No se generan números ficticios ni nuevas lecturas de Google Sheets.
+    conteos_bandeja = {}
+    if _area_activa_validada() == "setf":
+        conteos_bandeja = {"Mis oficios": len(pendientes)}
+        try:
+            conteos_bandeja["Por revisar"] = sum(
+                1 for _, fila in registros.iterrows()
+                if str(fila.get("Estatus", "")).strip() == "En revisión"
+                and ultimas_etapas.get((str(fila.get("Folio", "")).strip(),
+                                         str(fila.get("No. de oficio", "")).strip()), (0, ""))[1] == ETAPA_TTE
+            )
+        except (NameError, KeyError, AttributeError, TypeError):
+            conteos_bandeja["Por revisar"] = int((registros["Estatus"].fillna("").astype(str).str.strip() == "En revisión").sum())
+        conteos_bandeja["En proceso de firma"] = int((registros["Estatus"].fillna("").astype(str).str.strip() == "En firma").sum())
     # Navegación por bandejas: controles reales, sin pestañas estrechas.
     # Alondra abre directamente su bandeja de autorizaciones.
     # El resto conserva «Mis oficios» como pantalla inicial.
@@ -8502,13 +8899,13 @@ def mostrar_mis_pendientes():
         @media (min-width: 900px) {
           body .stMainBlockContainer:has(.setf-pend-switch-title)
             [data-testid="stElementContainer"]:has(.setf-pend-switch-title) {
-              margin-top: -44px !important;
+              margin-top: 0 !important;
           }
         }
         @media (min-width: 650px) and (max-width: 899px) {
           body .stMainBlockContainer:has(.setf-pend-switch-title)
             [data-testid="stElementContainer"]:has(.setf-pend-switch-title) {
-              margin-top: -22px !important;
+              margin-top: 0 !important;
           }
         }
         /* Mantener aire bajo el selector y antes de la tarjeta principal. */
@@ -8531,6 +8928,107 @@ def mostrar_mis_pendientes():
         }
         </style>""", unsafe_allow_html=True)
 
+    if vista_setf:
+        st.markdown("""<style>
+        /* V13.4: redefinición VISUAL de bandejas SETF, sin tocar sus acciones. */
+        .stMainBlockContainer:has(.setf-pend-switch-title) .pend-hero {
+            background:linear-gradient(108deg,#132b46,#31465b 70%,#29445a) !important;
+            min-height:133px !important;
+            padding:19px 35px !important;
+            border-radius:13px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .pend-hero-title {
+            color:#fff !important;font-size:30px !important;line-height:1.15 !important;
+            margin-top:7px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .pend-hero-desc {
+            color:#ebf0f4 !important;font-size:13px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .pend-hero-line {display:none!important;}
+        .stMainBlockContainer:has(.setf-pend-switch-title) .pend-hero-illustration {
+            opacity:.66 !important;width:49% !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"] {
+            height:163px !important;min-height:163px !important;max-height:163px !important;
+            padding:13px 16px 12px !important;
+            border:1px solid #d9b68f !important;
+            border-left:2px solid #bd9863 !important;
+            border-radius:14px !important;
+            background:linear-gradient(135deg,#fffdfa,#f8f4ee) !important;
+            box-shadow:0 6px 15px rgba(34,47,51,.07) !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"][class*="_revision_"] {
+            border-color:#dcb370 !important; border-left-color:#c78a2b !important;
+            background:linear-gradient(135deg,#fffaf1,#fff5e7) !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"][class*="_firma_"] {
+            border-color:#b3cdb7 !important;border-left-color:#76a080 !important;
+            background:linear-gradient(135deg,#f8fcf8,#f0f7f1) !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile {height:100%;}
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-heading {
+            height:47px !important;min-height:47px !important;max-height:47px !important;
+            grid-template-columns:44px minmax(0,1fr) !important;
+            padding-right:58px !important;gap:11px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-icon {
+            width:44px !important;height:44px !important;border-radius:50% !important;
+            font-size:23px !important;background:#f1e4d2 !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-title {
+            font-size:17px !important;line-height:1.1 !important;
+            color:#1d3245 !important;margin:0 0 3px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-sub {
+            font-size:11px !important;font-weight:600 !important;color:#705b44 !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-desc {
+            font-size:11.5px !important;line-height:1.35 !important;
+            margin:5px 0 0 !important;min-height:0 !important;max-width:100% !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-tile-count {
+            position:absolute;right:0;top:0;display:inline-flex;align-items:center;
+            justify-content:center;min-width:38px;height:25px;padding:0 9px;
+            border-radius:999px;color:#73542d;background:#efe0cc;
+            font-size:13px;font-weight:800;z-index:2;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"][class*="_revision_"] .setf-pend-tile-count {
+            background:#f4dba9;color:#865b17;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"][class*="_firma_"] .setf-pend-tile-count {
+            background:#dceadf;color:#376c47;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"]
+          [data-testid="stElementContainer"]:has([data-testid="stButton"]) {
+            flex:0 0 33px !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"] [data-testid="stButton"] button {
+            min-height:33px !important;height:33px !important;
+            background:transparent !important;color:#694924 !important;
+            border:1px solid #c59d72 !important;border-radius:8px !important;
+            font-size:12px !important;font-weight:730 !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          div[class*="st-key-setf_pend_card_"][class*="_firma_"] [data-testid="stButton"] button {
+            border-color:#88ac91 !important;color:#316444 !important;
+        }
+        .stMainBlockContainer:has(.setf-pend-switch-title)
+          .setf-pend-tile-art {opacity:.055 !important;}
+        @media(max-width:850px) {
+            .stMainBlockContainer:has(.setf-pend-switch-title)
+              div[class*="st-key-setf_pend_card_"] {
+                height:auto!important;min-height:170px!important;max-height:none!important;
+            }
+        }
+        </style>""", unsafe_allow_html=True)
+
     cols_nav = st.columns(len(opciones_visibles), gap="small")
     for columna, (i, nombre, icono, subtitulo, descripcion) in zip(cols_nav, opciones_visibles):
         with columna:
@@ -8548,6 +9046,7 @@ def mostrar_mis_pendientes():
                     st.markdown(
                         '<div class="setf-pend-tile">'
                         + fondo
+                        + f'<span class="setf-pend-tile-count">{conteos_bandeja.get(nombre, 0):,}</span>'
                         + '<div class="setf-pend-tile-heading">'
                         f'<span class="setf-pend-tile-icon">{html.escape(icono)}</span>'
                         '<div class="setf-pend-tile-text">'
@@ -8588,6 +9087,43 @@ def mostrar_mis_pendientes():
                         st.session_state.pend_expediente_abierto = None
                         st.rerun()
     if bandeja_actual == "Mis oficios":
+        if vista_setf:
+            st.markdown("""<style>
+            /* Únicamente el listado personal SETF. */
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-kpi {
+                min-height:75px !important;height:75px !important;
+                padding:11px 15px !important;gap:12px !important;
+                border-radius:12px !important;
+                border:1px solid #dbe3e8 !important;
+                background:#fcfdfe !important;
+                box-shadow:0 4px 13px rgba(22,47,64,.05) !important;
+            }
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-kpi-icon {
+                width:39px !important;height:39px !important;min-width:39px !important;
+                font-size:19px !important;border-radius:50% !important;
+            }
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-kpi-number {
+                font-size:25px !important;line-height:1.0 !important;
+            }
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-kpi-title {
+                font-size:13px !important;line-height:1.1 !important;margin:1px 0 !important;
+            }
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-kpi-desc {
+                font-size:11px !important;margin-top:1px !important;
+            }
+            .stMainBlockContainer:has(.setf-pend-switch-title) .pend-list-title {
+                color:#18364b !important;font-size:20px !important;
+                font-weight:800 !important; margin:7px 0 2px !important;
+            }
+            [class*="st-key-setf_pend_tabla_resumen"] {
+                padding:9px 14px 13px !important;background:#fff !important;
+                border:1px solid #dce5e9 !important;border-radius:12px !important;
+                box-shadow:0 6px 16px rgba(24,47,61,.055) !important;
+            }
+            [class*="st-key-setf_pend_tabla_resumen"] [data-testid="stDataFrame"] {
+                border-radius:9px !important;overflow:hidden !important;
+            }
+            </style>""", unsafe_allow_html=True)
         st.markdown('<div class="pend-section-label">RESUMEN DE ACTIVIDAD</div>', unsafe_allow_html=True)
         columnas = st.columns(3, gap="medium")
         indicadores = (
@@ -8642,7 +9178,47 @@ def mostrar_mis_pendientes():
             }
             pendientes["_prioridad"] = pendientes["Estatus"].map(prioridad).fillna(9)
             pendientes = pendientes.sort_values("_prioridad", kind="stable")
+            indice_seleccionado = None
+            if vista_setf:
+                # La tabla es solo una vista de los registros ya leídos, sin escrituras extra.
+                columnas_tabla = []
+                for _, fila_tabla in pendientes.iterrows():
+                    def texto_tabla(c):
+                        valor = fila_tabla.get(c, "")
+                        return "" if valor is None or (not isinstance(valor, (list, dict)) and pd.isna(valor)) else str(valor).strip()
+                    columnas_tabla.append({
+                        "Folio / expediente": texto_tabla("Folio") or "Sin folio",
+                        "No. de oficio": texto_tabla("No. de oficio"),
+                        "Asunto": texto_tabla("Asunto") or "Sin asunto registrado",
+                        "Responsable": texto_tabla("Responsable") or "Sin asignar",
+                        "Estado": texto_tabla("Estatus"),
+                        "Recepción": texto_tabla("Fecha de recepción"),
+                    })
+                with st.container(key="setf_pend_tabla_resumen"):
+                    st.caption("Selecciona una fila para consultar el expediente y acceder a las acciones autorizadas.")
+                    tabla_visual = pd.DataFrame(columnas_tabla)
+                    seleccion_tabla = st.dataframe(
+                        tabla_visual, use_container_width=True, hide_index=True,
+                        on_select="rerun", selection_mode="single-row",
+                        key="setf_pend_tabla_seleccion", height=300,
+                        column_config={
+                            "Folio / expediente": st.column_config.TextColumn("Folio / expediente", width="medium"),
+                            "No. de oficio": st.column_config.TextColumn("No. de oficio", width="medium"),
+                            "Asunto": st.column_config.TextColumn("Asunto", width="large"),
+                            "Responsable": st.column_config.TextColumn("Responsable", width="medium"),
+                            "Estado": st.column_config.TextColumn("Estado", width="medium"),
+                            "Recepción": st.column_config.TextColumn("Recepción", width="small"),
+                        },
+                    )
+                indices_tabla = (seleccion_tabla.selection.rows
+                                 if getattr(seleccion_tabla, "selection", None) else [])
+                if indices_tabla:
+                    indice_seleccionado = int(indices_tabla[0])
+                if indice_seleccionado is None:
+                    st.caption("Para abrir el panel de revisión o edición, selecciona un documento en la tabla.")
             for indice, (_, oficio) in enumerate(pendientes.iterrows()):
+                if vista_setf and indice != indice_seleccionado:
+                    continue
                 def campo(nombre):
                     valor = oficio.get(nombre, "")
                     if valor is None or (not isinstance(valor, (dict, list)) and pd.isna(valor)):
@@ -9502,12 +10078,11 @@ _FONDOS_SETf_POR_PAGINA = {
     "firmados": "fondo_setf_firmados.png",
     "minutas": "fondo_minutas_setf.png",  # Fondo exclusivo del módulo Minutas SETF.
     "reuniones": "fondo_minutas_setf.png",  # Agenda SETF, reutiliza fondo existente.
+    "seguimiento": "fondo_setf_oficios.png",  # Correspondencia sin trámite.
 }
 
 
-# La imagen codificada es inmutable. Evita serializar una cadena base64 grande
-# en cada interacción del usuario; el mtime mantiene la invalidación por versión.
-@st.cache_resource(show_spinner=False, max_entries=16)
+@st.cache_data(show_spinner=False)
 def _imagen_setf_pagina_cacheada(ruta_absoluta, fecha_modificacion_ns):
     """Evita recodificar los PNG grandes ante cada interacción de Streamlit."""
     ruta = Path(ruta_absoluta)
@@ -9563,7 +10138,7 @@ def aplicar_fondo_setf_por_pagina():
     </style>""", unsafe_allow_html=True)
 
 
-if st.session_state.menu_activo in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones"):
+if st.session_state.menu_activo in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"):
     aplicar_fondo_setf_por_pagina()
     if _area_activa_validada() != "setf":
         mostrar_cabecera_documental()
@@ -9574,10 +10149,12 @@ if st.session_state.menu_activo in ("oficios", "pendientes", "urgentes", "firmad
 # No se ejecuta para Diseño Geométrico.
 # =========================================================
 _SETf_NAV = [
-    ("home", "⌂ Inicio"), ("oficios", "▤ Oficios"),
-    ("pendientes", "☷ Pendientes"), ("urgentes", "⚠ Urgentes"),
-    ("firmados", "✓ Firmados"), ("minutas", "▣ Minutas"),
-    ("reuniones", "▦ Reuniones"),
+    # Ocho destinos originales, con Seguimiento en el centro de la barra
+    # para acercar la distribución al boceto. Solo cambia el orden visual.
+    ("home", "Inicio"), ("oficios", "Oficios"),
+    ("pendientes", "Pendientes"), ("urgentes", "Urgentes"),
+    ("seguimiento", "Seguimiento"), ("firmados", "Firmados"),
+    ("minutas", "Minutas"), ("reuniones", "Reuniones"),
 ]
 
 
@@ -9613,17 +10190,10 @@ def _setf_notificaciones_por_usuario(usuario, responsable):
         pass  # Otros eventos siguen disponibles si hay problemas en la agenda.
     try:
         df = obtener_oficios_por_area("setf")
-        # Un recorrido para asignaciones y expedientes vigentes; antes se iteraba
-        # dos veces sobre el DataFrame y se repetía la normalización por registro.
-        validos = set()
-        if not df.empty:
-            responsable_normalizado = normalizar_texto(responsable) if responsable else ""
-            for r in df.to_dict("records"):
-                validos.add((str(r.get("Folio", "")).strip(),
-                             str(r.get("No. de oficio", "")).strip()))
-                if not responsable_normalizado or "Responsable" not in df.columns:
-                    continue
-                if normalizar_texto(str(r.get("Responsable", "")).strip()) != responsable_normalizado:
+        if not df.empty and "Responsable" in df.columns:
+            for _, r in df.iterrows():
+                nombre = str(r.get("Responsable", "")).strip()
+                if not responsable or normalizar_texto(nombre) != normalizar_texto(responsable):
                     continue
                 estatus = str(r.get("Estatus", r.get("Estado", ""))).strip()
                 if normalizar_texto(estatus) in ("firmado", "firmados", "cancelado"):
@@ -9636,9 +10206,14 @@ def _setf_notificaciones_por_usuario(usuario, responsable):
                     "detalle": str(r.get("No. de oficio") or ident),
                     "destino": "oficios", "fecha": ""})
     except Exception:
-        validos = set()
+        pass
     try:
         # Solo se notifica un envío cuando su oficio de origen continúa vigente.
+        originales = obtener_oficios_por_area("setf")
+        validos = set()
+        if not originales.empty:
+            validos = {(str(r.get("Folio", "")).strip(), str(r.get("No. de oficio", "")).strip())
+                       for _, r in originales.iterrows()}
         for r in _envios_avisos_cacheados("setf"):
             ident = (str(r.get("Folio", "")).strip(), str(r.get("No. de oficio origen", "")).strip())
             if ident not in validos:
@@ -9679,21 +10254,10 @@ def _setf_hoja_lecturas():
     return hoja
 
 
-@st.cache_data(ttl=20, max_entries=4, show_spinner=False)
-def _setf_indice_lecturas_compartidas():
-    """Una lectura de Sheets para TODOS los usuarios, no una por cada sesión.
-
-    Solo se exponen las marcas del usuario solicitado desde _setf_leidas.
-    """
-    por_usuario = {}
-    for r in _setf_hoja_lecturas().get_all_records():
-        usuario = str(r.get("Usuario", ""))
-        por_usuario.setdefault(usuario, set()).add(str(r.get("ID", "")))
-    return por_usuario
-
-
+@st.cache_data(ttl=20, max_entries=64, show_spinner=False)
 def _setf_leidas(usuario):
-    return _setf_indice_lecturas_compartidas().get(str(usuario), set())
+    hoja = _setf_hoja_lecturas()
+    return {str(r.get("ID", "")) for r in hoja.get_all_records() if str(r.get("Usuario", "")) == usuario}
 
 
 def _setf_marcar_leida(evento_id):
@@ -9705,154 +10269,342 @@ def _setf_marcar_leida(evento_id):
         from zoneinfo import ZoneInfo
         ahora = datetime.now(ZoneInfo("America/Mexico_City")).isoformat(timespec="seconds")
         hoja.append_row([usuario, evento_id, ahora], value_input_option="RAW")
-        # Refrescar inmediatamente las lecturas después de la escritura confirmada.
-        _setf_indice_lecturas_compartidas.clear()
+        # Refrescar inmediatamente el badge después de la escritura confirmada.
+        _setf_leidas.clear()
 
 
 def _setf_campana():
+    """Centro de notificaciones a demanda.
+
+    No consultar Sheets/Drive en cada render de la barra: esas llamadas
+    síncronas pueden hacer parecer congelada la navegación si hay latencia
+    o se alcanza una cuota 429. Se mantienen las mismas notificaciones,
+    opciones de lectura y navegación cuando el usuario las solicita.
+    """
     if "setf_avisos_abiertos" not in st.session_state:
         st.session_state.setf_avisos_abiertos = False
-    eventos = _setf_notificaciones_actuales()
+    total_anterior = st.session_state.get("setf_avisos_ultimo_total", 0)
+    titulo = f"🔔 {total_anterior}" if total_anterior else "🔔"
+    if st.button(titulo, key="setf_campana_toggle", help="Centro de notificaciones",
+                 use_container_width=True):
+        st.session_state.setf_avisos_abiertos = not st.session_state.setf_avisos_abiertos
+    if not st.session_state.setf_avisos_abiertos:
+        return
+
+    # Estas lecturas solo se ejecutan si el centro está activado.
+    try:
+        eventos = _setf_notificaciones_actuales()
+    except Exception as exc:
+        st.warning(f"No fue posible consultar las notificaciones: {exc}")
+        return
     usuario = identificador_sesion()
     try:
         leidas = _setf_leidas(usuario)
-    except Exception as error:
+    except Exception:
         st.caption("Avisos: almacenamiento de lecturas no disponible.")
         leidas = set()
     pendientes = [e for e in eventos if e["id"] not in leidas]
-    titulo = f"🔔 {len(pendientes)}" if pendientes else "🔔"
-    if st.button(titulo, key="setf_campana_toggle", help="Centro de notificaciones", use_container_width=True):
-        st.session_state.setf_avisos_abiertos = not st.session_state.setf_avisos_abiertos
-    if st.session_state.setf_avisos_abiertos:
-        with st.popover("Ver avisos", use_container_width=True):
-            st.markdown("**Centro de notificaciones SETF**")
-            tipo = st.radio("Mostrar", ["No leídas", "Todas"], horizontal=True, key="setf_aviso_filtro")
-            vistos = pendientes if tipo == "No leídas" else eventos
-            if not vistos:
-                st.caption("No hay avisos en esta categoría.")
-            for e in vistos[:20]:
-                st.markdown(f'**{html.escape(e["titulo"])}**')
-                st.caption(e["detalle"])
-                a, b = st.columns(2)
-                with a:
-                    if st.button("Ver módulo", key="setf_aviso_ir_" + e["id"]):
-                        navegar_a(e["destino"])
-                with b:
-                    if e["id"] not in leidas and st.button("Marcar leído", key="setf_aviso_leer_" + e["id"]):
-                        _setf_marcar_leida(e["id"])
-                        st.rerun()
-                st.divider()
+    st.session_state.setf_avisos_ultimo_total = len(pendientes)
+    with st.popover("Ver avisos", use_container_width=True):
+        st.markdown("**Centro de notificaciones SETF**")
+        tipo = st.radio("Mostrar", ["No leídas", "Todas"], horizontal=True,
+                        key="setf_aviso_filtro")
+        vistos = pendientes if tipo == "No leídas" else eventos
+        if not vistos:
+            st.caption("No hay avisos en esta categoría.")
+        for e in vistos[:20]:
+            st.markdown(f'**{html.escape(e["titulo"])}**')
+            st.caption(e["detalle"])
+            a, b = st.columns(2)
+            with a:
+                if st.button("Ver módulo", key="setf_aviso_ir_" + e["id"]):
+                    navegar_a(e["destino"])
+            with b:
+                if e["id"] not in leidas and st.button(
+                    "Marcar leído", key="setf_aviso_leer_" + e["id"]
+                ):
+                    _setf_marcar_leida(e["id"])
+                    st.rerun()
+            st.divider()
 
 
 def _setf_barra_superior():
-    """Cabecera panorámica exclusiva de las subáreas SETF."""
+    """Cabecera SETF fidelizada al boceto: única franja con navegación nativa.
+
+    Los ocho botones conservan las rutas, los permisos y las notificaciones.
+    El cambio es estrictamente visual y no modifica la lógica documental.
+    """
     if _area_activa_validada() != "setf":
         return
-    banner = ASSETS_DIR / "banner_header_setf.png"
-    banner_css = "linear-gradient(110deg,#112b39,#203c44)"
-    if banner.is_file():
-        encoded = _asset_base64(banner)
-        banner_css = (
-            'linear-gradient(90deg,rgba(9,28,40,.70),rgba(10,30,42,.45) 45%,rgba(9,28,40,.76)),'
-            f'url("data:image/png;base64,{encoded}")'
-        )
-    else:
-        st.warning("No se encontró assets/banner_header_setf.png; se muestra un fondo alternativo.")
+
     st.markdown("""<style>
-    /* Navegación SETF: solo subáreas, sin modificar Diseño Geométrico o portada. */
+    /* Solo SETF: cabecera nativa interactiva con la composición del boceto. */
     [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
     [data-testid="stSidebarNav"] {display:none!important;}
-    [data-testid="stAppViewContainer"] .block-container {
-       max-width:1640px!important;padding-left:1.65rem!important;
-       padding-right:1.65rem!important;padding-top:0!important;}
-    /* No desplazar la cabecera fuera del viewport: -6rem recortaba el
-       escudo y el tren en la parte superior. El bloque ya tiene padding-top:0. */
-    .st-key-setf_header_superior {
-       margin-top:0!important;
-       scroll-margin-top:12px!important;
-    }
-    @media(max-width:700px){
-       .st-key-setf_header_superior{margin-top:0!important;}
-    }
     [data-testid="stHeader"] {background:transparent!important;height:0!important;min-height:0!important;}
     [data-testid="stDecoration"] {display:none!important;}
-    [data-testid="stAppViewContainer"] > section.main {padding-top:0!important;}
+    /* Reservar espacio real para la barra: jamás superponer o esconder el
+       principio del módulo con márgenes negativos. */
+    [data-testid="stAppViewContainer"] .block-container:has(.st-key-setf_header_superior) {
+        max-width:1640px!important;
+        padding-left:1.25rem!important;padding-right:1.25rem!important;
+        padding-top:84px!important;
+    }
+    [data-testid="stMainBlockContainer"]:has(.st-key-setf_header_superior) {
+        padding-top:84px!important;
+    }
+    /* Algunas versiones anidan stMainBlockContainer y .block-container.
+       Reservar 84px en ambos generaba 168px de hueco. En las versiones
+       donde son el mismo nodo, :not(.block-container) NO aplica. */
+    body [data-testid="stAppViewContainer"]
+      [data-testid="stMainBlockContainer"]:not(.block-container):has(.st-key-setf_header_superior) {
+        padding-top:0!important;
+    }
+    /* Streamlit conserva una caja de flujo detrás del contenedor fixed.
+       Esa caja + el padding de reserva duplicaban la separación superior.
+       Colapsamos SOLO el stElementContainer que aloja la barra y mantenemos
+       84px de padding para que el contenido nunca quede tapado por ella. */
+    body [data-testid="stAppViewContainer"]
+      div[data-testid="stElementContainer"]:has(.st-key-setf_header_superior) {
+        height:0!important;
+        min-height:0!important;
+        max-height:0!important;
+        margin:0!important;
+        padding:0!important;
+        flex:0 0 0!important;
+        overflow:visible!important;
+    }
+    /* Una sola distancia corta y uniforme entre los elementos de nivel superior.
+       Solo en los módulos internos de SETF, nunca en Diseño Geométrico. */
+    body [data-testid="stAppViewContainer"]
+      div[data-testid="stMainBlockContainer"]:has(.st-key-setf_header_superior)
+      > div[data-testid="stVerticalBlock"] {
+        gap:.65rem!important;
+    }
+    /* Navegación FIJA y homogénea en todos los apartados SETF.
+       Es independiente del scroll y del módulo activo. */
     .st-key-setf_header_superior {
-       background-image:__BANNER__!important;
-       background-color:#15303d!important;background-size:cover!important;
-       background-position:center 48%!important;
-       border:1px solid rgba(196,161,104,.47)!important;
-       border-radius:14px 14px 0 0!important;
-       padding:14px 24px!important;margin-bottom:0!important;
-       min-height:132px!important;
-       box-shadow:0 7px 20px rgba(20,28,28,.15)!important;}
-    .st-key-setf_header_superior [data-testid="stHorizontalBlock"] {align-items:center!important;}
-    .setf-header-title {font-size:clamp(20px,2.1vw,29px);font-weight:850;color:white;
-       letter-spacing:1.15px;text-shadow:0 1px 5px rgba(0,0,0,.3);}
-    .setf-header-sub {font-size:10px;font-weight:750;letter-spacing:1.8px;color:#dfc79e;}
-    .st-key-setf_header_superior button {background:rgba(12,30,39,.40)!important;
-       border:1px solid rgba(219,191,146,.45)!important;color:white!important;
-       border-radius:9px!important;min-height:44px!important;font-weight:650!important;}
-    .st-key-setf_header_superior button:hover {background:rgba(56,77,79,.91)!important;border-color:#d3af70!important;}
-    .st-key-setf_perfil_popover button {text-align:left!important;}
-    .st-key-setf_navbar {background:linear-gradient(110deg,#303333,#3f4140)!important;
-       border:1px solid #A58D62!important;border-top:0!important;border-radius:0 0 14px 14px!important;
-       padding:7px 9px!important;margin-top:-.7rem!important;
-       box-shadow:0 7px 18px rgba(20,28,28,.16)!important;
-       position:sticky!important;top:0!important;z-index:1100!important;}
-    .st-key-setf_navbar [data-testid="stHorizontalBlock"] {gap:5px!important;align-items:center!important;}
-    .st-key-setf_navbar button {background:transparent!important;color:#fff!important;
-       border:1px solid transparent!important;border-radius:7px!important;
-       font-weight:650!important;min-height:42px!important;padding:6px 5px!important;
-       white-space:nowrap!important;font-size:13px!important;}
-    .st-key-setf_navbar button:hover {background:#57544b!important;border-color:#b99a65!important;}
-    /* Contenido de CSS no pasa por el traductor automático de Chrome.
-       Se conserva el texto original accesible en el botón de Streamlit. */
-    .st-key-setf_navbar [class*="st-key-setf_nav_reuniones"] button,
-    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_reuniones"] button {position:relative!important;}
-    .st-key-setf_navbar [class*="st-key-setf_nav_reuniones"] button p,
-    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_reuniones"] button p {visibility:hidden!important;}
-    .st-key-setf_navbar [class*="st-key-setf_nav_reuniones"] button::after,
-    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_reuniones"] button::after {
-       content:"▦ Reuniones"!important;position:absolute!important;
-       inset:0!important;display:flex!important;align-items:center!important;
-       justify-content:center!important;color:inherit!important;
-       pointer-events:none!important;font-weight:650!important;font-size:13px!important;
-       font-family:inherit!important;letter-spacing:normal!important;line-height:1.2!important;
+        position:fixed!important;
+        z-index:2000!important;
+        top:0!important;left:0!important;right:0!important;
+        width:100%!important;max-width:100%!important;
+        transform:none!important;
+        margin:0!important;
+        padding:10px clamp(18px,3vw,50px)!important;
+        height:72px!important;min-height:72px!important;max-height:72px!important;
+        box-sizing:border-box!important;
+        border:0!important;border-radius:0!important;
+        border-bottom:1px solid rgba(213,170,102,.45)!important;
+        background:linear-gradient(95deg,#071b30 0%,#0b2a49 55%,#0f304f 100%)!important;
+        box-shadow:0 5px 13px rgba(11,24,38,.12)!important;
+        overflow:visible!important;
     }
-    /* Igualar el tamaño y peso de todas las etiquetas del menú. */
-    .st-key-setf_navbar button p,
-    .st-key-setf_navbar button::after {
-       font-family:inherit!important;font-size:13px!important;font-weight:650!important;
-       line-height:1.2!important;letter-spacing:0!important;
+    /* Alineación horizontal: el menú tiene prioridad de espacio sin invadir la marca. */
+    .st-key-setf_header_superior [data-testid="stHorizontalBlock"] {
+        align-items:center!important;gap:5px!important;
     }
-    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA"] button {
-       background:linear-gradient(110deg,#b38e58,#84683d)!important;
-       color:white!important;border-color:#c5ab7a!important;}
-    @media(max-width:880px){
-      .st-key-setf_navbar{margin-top:0!important;}
-      .st-key-setf_navbar{position:relative!important;}
-      .st-key-setf_navbar [data-testid="stHorizontalBlock"]{flex-wrap:wrap!important;}
-      .st-key-setf_navbar [data-testid="column"]{min-width:100px!important;}
-      .setf-header-sub{font-size:8px!important;}
+    .st-key-setf_header_superior [data-testid="stColumn"] {
+        min-width:0!important;
     }
-    </style>""".replace("__BANNER__", banner_css), unsafe_allow_html=True)
+    .st-key-setf_header_superior [data-testid="stVerticalBlock"] {
+        gap:0!important;
+    }
+    .st-key-setf_header_superior [data-testid="stMarkdownContainer"] p,
+    .st-key-setf_header_superior .stMarkdown {margin:0!important;}
+    .st-key-setf_header_superior [data-testid="stImage"] img {
+        width:45px!important;max-width:45px!important;height:45px!important;
+        object-fit:contain!important;
+        filter:drop-shadow(0 2px 2px rgba(0,0,0,.23));
+    }
+    .setf-header-title {
+        font-family:Georgia,"Times New Roman",serif!important;
+        font-size:clamp(16px,1.18vw,19px)!important;
+        font-weight:800!important;letter-spacing:.10px!important;
+        line-height:1.05!important;color:#fff!important;white-space:nowrap!important;
+    }
+    .setf-header-sub {
+        font-size:clamp(8px,.58vw,9px)!important;
+        font-weight:800!important;letter-spacing:.62px!important;
+        line-height:1.45!important;color:#e1b765!important;
+        margin-top:5px!important;white-space:nowrap!important;
+    }
+    .setf-nav-divider {
+        height:34px!important;width:2px!important;
+        background:#d4a951!important;opacity:.9!important;margin:0 auto!important;
+    }
+    .setf-nav-divider.muted {
+        background:rgba(231,235,239,.58)!important;width:1px!important;opacity:.8!important;
+    }
+
+    /* Iconos reales en los botones Streamlit; nada es decorativo o inerte. */
+    .st-key-setf_navbar {
+        background:transparent!important;border:0!important;padding:0!important;margin:0!important;
+        width:100%!important;box-shadow:none!important;min-width:0!important;
+        overflow-x:auto!important;overflow-y:hidden!important;
+        scrollbar-width:none!important;
+    }
+    .st-key-setf_navbar::-webkit-scrollbar {display:none!important;}
+    .st-key-setf_navbar [data-testid="stHorizontalBlock"] {
+        display:flex!important;flex-wrap:nowrap!important;
+        align-items:center!important;justify-content:space-between!important;
+        gap:clamp(2px,.3vw,5px)!important;width:100%!important;
+        min-width:0!important;
+    }
+    /* Respetar los pesos de st.columns. min-width:max-content era la causa del recorte. */
+    .st-key-setf_navbar [data-testid="stColumn"] {
+        min-width:0!important;padding:0!important;
+    }
+    .st-key-setf_navbar [data-testid="stButton"] {width:100%!important;}
+    .st-key-setf_navbar button {
+        display:inline-flex!important;align-items:center!important;justify-content:center!important;
+        flex-direction:row!important;gap:5px!important;
+        border:1px solid transparent!important;
+        background:transparent!important;color:#f1f5f9!important;
+        box-shadow:none!important;border-radius:7px!important;
+        height:37px!important;min-height:37px!important;
+        padding:5px clamp(3px,.38vw,6px)!important;
+        font-family:inherit!important;font-weight:650!important;
+        font-size:clamp(10.5px,.78vw,12px)!important;
+        letter-spacing:0!important;white-space:nowrap!important;
+        transform:none!important;transition:background .14s ease!important;
+    }
+    .st-key-setf_navbar button::before {
+        content:""!important;display:block!important;flex:0 0 16px!important;
+        width:16px!important;height:16px!important;
+        background-position:center!important;background-size:contain!important;
+        background-repeat:no-repeat!important;opacity:.94!important;
+    }
+    .st-key-setf_navbar [class*="st-key-setf_nav_home"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_home"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m3%2010%209-7%209%207%22%2F%3E%3Cpath%20d%3D%22M5%209v12h14V9%22%2F%3E%3Cpath%20d%3D%22M9%2021v-7h6v7%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_oficios"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_oficios"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M8%203h8l5%205v13H8z%22%2F%3E%3Cpath%20d%3D%22M16%203v5h5%22%2F%3E%3Cpath%20d%3D%22M11%2013h7M11%2017h7%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_pendientes"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_pendientes"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%224%22%20y%3D%224%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M8%209h8M8%2013h8M8%2017h5%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_urgentes"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_urgentes"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%2010%2018H2L12%203z%22%2F%3E%3Cpath%20d%3D%22M12%209v5M12%2018h.01%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_seguimiento"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_seguimiento"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%225%22%20y%3D%225%22%20width%3D%2214%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M9%203v4M15%203v4M9%2011h6M9%2015h6%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_firmados"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_firmados"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m4%2012%205%205L20%206%22%2F%3E%3Cpath%20d%3D%22M5%205h12M5%2021h14%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_minutas"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_minutas"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%204h16v16H4z%22%2F%3E%3Cpath%20d%3D%22M8%209h8M8%2013h8M8%2017h5%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar [class*="st-key-setf_nav_reuniones"] button::before,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_reuniones"] button::before {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23f7f9fb%22%20stroke-width%3D%221.85%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%223%22%20y%3D%225%22%20width%3D%2218%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M7%203v4M17%203v4M3%2010h18M8%2014h3M14%2014h3%22%2F%3E%3C%2Fsvg%3E")!important;}
+    .st-key-setf_navbar button p,.st-key-setf_navbar button span {
+        color:inherit!important;font-size:inherit!important;
+        line-height:1!important;font-weight:650!important;white-space:nowrap!important;
+    }
+    .st-key-setf_navbar button:hover {
+        border-color:rgba(221,181,109,.55)!important;
+        background:rgba(255,255,255,.095)!important;color:#fff!important;
+    }
+    .st-key-setf_navbar button:focus-visible {
+        outline:2px solid #e8c985!important;outline-offset:2px!important;
+    }
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button {
+        border-color:rgba(237,203,143,.68)!important;
+        background:linear-gradient(180deg,#b39a6a 0%,#93774a 100%)!important;
+        box-shadow:inset 0 -2px 0 #e5c785,0 3px 8px rgba(0,0,0,.12)!important;
+        color:#fff!important;
+    }
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button p,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button span {color:#fff!important;}
+
+    /* Campana y nombre a la derecha, separados por un filete como en el boceto. */
+    .st-key-setf_header_superior [class*="st-key-setf_campana_toggle"] button,
+    .st-key-setf_header_superior [data-testid="stPopover"] > button {
+        background:transparent!important;border:1px solid transparent!important;
+        color:#f2f5f8!important;border-radius:6px!important;
+        height:36px!important;min-height:36px!important;
+        padding:4px 6px!important;font-weight:650!important;
+        box-shadow:none!important;transform:none!important;
+    }
+    .st-key-setf_header_superior [class*="st-key-setf_campana_toggle"] button {
+        font-size:18px!important;padding:4px 2px!important;
+    }
+    .st-key-setf_header_superior [data-testid="stPopover"] > button {
+        font-size:clamp(11px,.83vw,13px)!important;
+        white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+    }
+    .st-key-setf_header_superior [data-testid="stPopover"] > button p,
+    .st-key-setf_header_superior [data-testid="stPopover"] > button span {
+        color:inherit!important;font-size:inherit!important;white-space:nowrap!important;
+    }
+    .st-key-setf_header_superior [class*="st-key-setf_campana_toggle"] button:hover,
+    .st-key-setf_header_superior [data-testid="stPopover"] > button:hover {
+        background:rgba(255,255,255,.10)!important;
+        border-color:rgba(221,181,109,.36)!important;
+    }
+    @media(max-width:1420px) {
+        .st-key-setf_header_superior {padding-left:12px!important;padding-right:12px!important;}
+        .setf-header-title {font-size:16px!important;}
+        .st-key-setf_navbar button {font-size:10.6px!important;padding:4px 3px!important;gap:4px!important;}
+        .st-key-setf_navbar button::before {width:15px!important;height:15px!important;flex-basis:15px!important;}
+    }
+    @media(max-width:1150px) {
+        .st-key-setf_header_superior {margin-top:0!important;padding:7px 12px!important;}
+        .st-key-setf_navbar [data-testid="stHorizontalBlock"] {justify-content:flex-start!important;}
+        .setf-header-title {font-size:15px!important;}
+        .setf-header-sub {font-size:8px!important;}
+    }
+    /* Todas las opciones conservan exactamente la misma altura y posición. */
+    .st-key-setf_navbar button,
+    .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button {
+        height:40px!important;
+        min-height:40px!important;
+        max-height:40px!important;
+        box-sizing:border-box!important;
+        vertical-align:middle!important;
+        margin:0!important;
+    }
+    .st-key-setf_header_superior [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        align-self:center!important;
+    }
+    </style>""", unsafe_allow_html=True)
+
     with st.container(key="setf_header_superior"):
-        logo_col, titulo_col, avisos_col, usuario_col = st.columns(
-            [1.05, 4.75, 0.7, 1.9], gap="small", vertical_alignment="center")
-        with logo_col:
-            logo = ASSETS_DIR / "logo_setf.png"
-            if logo.is_file():
-                st.image(str(logo), width=112)
-        with titulo_col:
-            st.markdown('<div class="setf-header-title">CONTROL DOCUMENTAL</div>'
-                '<div class="setf-header-sub">MESA DE SISTEMAS ELÉCTRICOS · SETF</div>',
-                unsafe_allow_html=True)
+        # Proporciones ajustadas para una sola fila sin recortar Reuniones.
+        # Marca ~20%, menú ~62%, avisos y usuario ~18%.
+        marca_col, separador_izq, enlaces_col, separador_der, avisos_col, usuario_col = st.columns(
+            [3.12, 0.12, 9.28, 0.12, 0.52, 1.84], gap="small", vertical_alignment="center"
+        )
+        with marca_col:
+            logo_col, titulo_col = st.columns([0.60, 3.05], gap="small", vertical_alignment="center")
+            with logo_col:
+                # Se prefiere el sello institucional que ya usa el encabezado original.
+                logo = ASSETS_DIR / "logo_selector.png"
+                if not logo.is_file():
+                    logo = ASSETS_DIR / "logo_setf.png"
+                if logo.is_file():
+                    st.image(str(logo), width=45)
+            with titulo_col:
+                st.markdown(
+                    '<div class="setf-header-title">CONTROL DOCUMENTAL</div>'
+                    '<div class="setf-header-sub">MESA DE SISTEMAS ELÉCTRICOS · SETF</div>',
+                    unsafe_allow_html=True,
+                )
+        with separador_izq:
+            st.markdown('<div class="setf-nav-divider"></div>', unsafe_allow_html=True)
+        with enlaces_col:
+            with st.container(key="setf_navbar"):
+                # Anchuras proporcionales al texto: Inicio no requiere lo mismo que Seguimiento.
+                # Los ocho botones permanecen visibles a resoluciones normales de escritorio.
+                anchos_nav = [0.82, 0.91, 1.26, 1.13, 1.47, 1.05, 0.94, 1.25]
+                cols = st.columns(anchos_nav, gap="small", vertical_alignment="center")
+                for (destino, etiqueta), columna in zip(_SETf_NAV, cols):
+                    with columna:
+                        clave = ("setf_nav_ACTIVA_" if st.session_state.menu_activo == destino
+                                 else "setf_nav_") + destino
+                        if st.button(etiqueta, key=clave, use_container_width=True):
+                            if st.session_state.menu_activo != destino:
+                                navegar_a(destino)
+        with separador_der:
+            st.markdown('<div class="setf-nav-divider muted"></div>', unsafe_allow_html=True)
         with avisos_col:
             _setf_campana()
         with usuario_col:
             nombre = str(st.session_state.get("usuario_actual") or "Usuario")
-            with st.popover(f"◉  {nombre}  ▾", use_container_width=True):
+            with st.popover(f"◉ {nombre} ▾", use_container_width=True):
                 st.markdown("**Cuenta institucional**")
                 st.caption(nombre)
                 if len(areas_autorizadas()) == 2:
@@ -9863,23 +10615,13 @@ def _setf_barra_superior():
                         st.rerun()
                 if st.button("↪ Cerrar sesión", key="setf_perfil_cerrar", use_container_width=True):
                     _cerrar_sesion_desde_cabecera()
-    with st.container(key="setf_navbar"):
-        cols = st.columns([1] * 7, gap="small", vertical_alignment="center")
-        for (destino, etiqueta), columna in zip(_SETf_NAV, cols):
-            with columna:
-                clave = ("setf_nav_ACTIVA_" if st.session_state.menu_activo == destino
-                         else "setf_nav_") + destino
-                if st.button(etiqueta, key=clave, use_container_width=True):
-                    if st.session_state.menu_activo != destino:
-                        navegar_a(destino)
-
 
 # =========================================================
 # MENÚ LATERAL COMPARTIDO: OFICIOS / MIS PENDIENTES
 # =========================================================
 # Mantener la misma estructura de widgets y las mismas claves entre
 # pantallas evita desmontajes innecesarios durante la navegación.
-if _area_activa_validada() != "setf" and st.session_state.menu_activo in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones"):
+if _area_activa_validada() != "setf" and st.session_state.menu_activo in ("oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"):
     # Imagen de la barra lateral: independiente del fondo del área principal.
     # Se incluye dentro del CSS para que funcione en Streamlit Cloud y localhost.
     if _area_activa_validada() == "setf":
@@ -9976,7 +10718,7 @@ if _area_activa_validada() != "setf" and st.session_state.menu_activo in ("ofici
     """.replace("__FONDO_SIDEBAR__", fondo_sidebar_css).replace(
         "__ACTIVE_NAV_CSS__",
         '[data-testid="stSidebar"] [class*="st-key-nav_compartida_' +
-        {"oficios": "oficios", "pendientes": "pendientes", "urgentes": "urgentes", "firmados": "firmados", "minutas": "minutas", "reuniones": "reuniones"}.get(
+        {"oficios": "oficios", "pendientes": "pendientes", "urgentes": "urgentes", "firmados": "firmados", "minutas": "minutas", "reuniones": "reuniones", "seguimiento": "seguimiento"}.get(
             st.session_state.menu_activo, "inicio") +
         '"] button {background:linear-gradient(120deg,#4A4C44,#55574D) !important;'
         'border:1px solid #C7A465 !important;border-left:6px solid #E2B66B !important;'
@@ -10080,9 +10822,9 @@ def _actualizar_urgencia(folio, numero, activar):
     _marcas_urgentes_cacheadas.clear()
 
 
-@lru_cache(maxsize=2048)
-def _fecha_recepcion_cacheada(texto):
-    """La fecha analizada es estable; los días transcurridos NO se cachean."""
+def _dias_desde_recepcion(valor):
+    """Días naturales desde recepción; ISO AAAA-MM-DD se interpreta sin invertir mes/día."""
+    texto = str(valor or "").strip()
     if not texto:
         return None
     try:
@@ -10090,15 +10832,11 @@ def _fecha_recepcion_cacheada(texto):
             fecha = pd.to_datetime(texto, yearfirst=True, errors="coerce")
         else:
             fecha = pd.to_datetime(texto, dayfirst=True, errors="coerce")
-        return None if pd.isna(fecha) else fecha.date()
+        if pd.isna(fecha):
+            return None
+        return max(0, (datetime.now().date() - fecha.date()).days)
     except (ValueError, TypeError, OverflowError):
         return None
-
-
-def _dias_desde_recepcion(valor):
-    """Días naturales desde recepción, recalculados respecto al día actual."""
-    fecha = _fecha_recepcion_cacheada(str(valor or "").strip())
-    return None if fecha is None else max(0, (datetime.now().date() - fecha).days)
 
 
 def _documentos_seccion(oficio):
@@ -10124,6 +10862,91 @@ def _documentos_seccion(oficio):
                 else:
                     st.caption(doc["nombre"] + " · Enlace pendiente")
 
+
+
+def _firmados_numero_visual(oficio, titulo_pdf, mapa_envios):
+    """Highlight an outgoing number only if supported by ENVIOS_FIRMA or signed PDF.
+
+    The OFICIOS 'No. de oficio' may be an incoming antecedent. Never relabel it
+    as an outgoing identifier solely because that field exists.
+    """
+    identidad = (str(oficio.get("Folio", "")).strip(),
+                 str(oficio.get("No. de oficio", "")).strip())
+    envio = mapa_envios.get(identidad) or {}
+    nuevo = str(envio.get("No. de oficio nuevo") or "").strip()
+    if nuevo:
+        return "OFICIO DE SALIDA", nuevo
+    clave_pdf = _numero_institucional_en_nombre(titulo_pdf)
+    if clave_pdf:
+        return "OFICIO DE SALIDA", clave_pdf
+    # Old signed files can have other numbering conventions; show their real title.
+    return "DOCUMENTO FIRMADO", str(titulo_pdf or identidad[1] or "Sin referencia")
+
+
+def _firmados_editor_compacto(oficio, clave, fecha_actual):
+    """Editing UI only for verified permissions. No folio or numbering changes."""
+    if not _permiso_vinculos(oficio):
+        st.info("La modificación de este documento requiere permiso de administración.")
+        return
+    folio = str(oficio.get("Folio", "")).strip()
+    numero = str(oficio.get("No. de oficio", "")).strip()
+    if normalizar_texto(oficio.get("Estatus", "")) != "firmado":
+        st.info("La edición desde esta ficha está disponible solo para documentos firmados.")
+        return
+    st.caption("Corrige datos del expediente; el folio, la numeración y las versiones Word quedan protegidos.")
+    with st.form(f"firm_boceto_editar_{clave}"):
+        asunto = st.text_area("Asunto", value=str(oficio.get("Asunto") or ""),
+                              height=85, key=f"firm_boceto_asunto_{clave}")
+        fecha = st.date_input("Fecha de recepción del firmado", value=fecha_actual,
+                              format="DD/MM/YYYY", key=f"firm_boceto_fecha_{clave}")
+        guardar = st.form_submit_button("Guardar cambios", use_container_width=True)
+    if guardar:
+        try:
+            if len(asunto) > 2000:
+                raise ValueError("El asunto excede la longitud permitida.")
+            if asunto.lstrip().startswith("="):
+                raise ValueError("El asunto debe ser texto y no una fórmula de Sheets.")
+            # One batch write; existing helper checks current identity and permissions.
+            cambio = {"Asunto": asunto.strip(), "Fecha de entrega": fecha.isoformat()}
+            total = guardar_edicion_pendiente(folio, numero, cambio)
+            if total:
+                st.success("Datos del oficio actualizados.")
+                st.rerun()
+            st.info("No se detectaron cambios.")
+        except Exception as error:
+            st.error("No se pudieron guardar los datos: " + _mensaje_error_sheets(error))
+    # Use the established audited implementation for editing signed PDFs.
+    _panel_gestion_vinculos(oficio, "Firmado", "PDF firmado / enlaces", "🔗", f"firm_boceto_pdf_{clave}")
+
+
+def _firmados_mostrar_vinculos(archivos, etiqueta, key):
+    """Keep each category visible as a separate button; popover only lists files."""
+    if archivos:
+        with st.popover(etiqueta, use_container_width=True):
+            st.caption(f"{len(archivos)} documento(s) vinculado(s)")
+            for archivo in archivos:
+                if archivo.get("url"):
+                    st.link_button(archivo["nombre"], archivo["url"], use_container_width=True)
+                else:
+                    st.caption(str(archivo.get("nombre") or "Documento") + " · Enlace pendiente")
+    else:
+        st.button(etiqueta, key=key, disabled=True, use_container_width=True,
+                  help="No hay documentos vinculados en esta categoría")
+
+
+def _firmados_documento_principal(archivos, token, *, multiple=False):
+    """Signed PDFs: direct action for one file, picker for several."""
+    if len(archivos) == 1:
+        st.link_button("▤ Abrir firmado", archivos[0]["url"], use_container_width=True,
+                       help=f"Abrir PDF firmado: {archivos[0]['nombre']}")
+    elif len(archivos) > 1:
+        with st.popover("▤ Abrir firmado", use_container_width=True):
+            st.caption(f"{len(archivos)} documentos firmados")
+            for archivo in archivos:
+                st.link_button(archivo["nombre"], archivo["url"], use_container_width=True)
+    else:
+        st.button("Sin PDF vinculado", key=f"firm_boceto_pdf_vacio_{token}",
+                  use_container_width=True, disabled=True)
 
 def _modulo_lateral_documentos(tipo):
     aplicar_fondo()
@@ -10708,6 +11531,128 @@ def _modulo_lateral_documentos(tipo):
             </style>
             """, unsafe_allow_html=True)
 
+        # Firmados V10.2 · Tarjetas equilibradas y centradas; solo SETF.
+        st.markdown("""<style>
+        [data-testid="stAppViewContainer"]:has(.firm-hero) div[class*="st-key-firm_archive_row_"] {
+            position:relative!important;background:#fff!important;box-sizing:border-box!important;
+            display:flex!important;flex-direction:column!important;justify-content:center!important;
+            border:1px solid #d8e1e7!important;border-left:3px solid #c59a4f!important;
+            border-radius:13px!important;padding:14px 17px!important;
+            min-height:116px!important;height:auto!important;
+            margin:10px 0!important;box-shadow:0 3px 12px rgba(31,53,70,.055)!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero) div[class*="st-key-firm_archive_row_"] [data-testid="stHorizontalBlock"] {
+            align-items:center!important;gap:10px!important;
+        }
+        /* Una segunda línea de metadatos aumenta la altura solo si lo necesita. */
+        .firm-boceto-label {color:#566b79!important;font-size:10px!important;
+            font-weight:850!important;letter-spacing:.75px!important;margin-bottom:3px!important;}
+        .firm-boceto-numero {display:inline-block;max-width:100%;box-sizing:border-box;
+            background:linear-gradient(112deg,#1b3d56,#24465e)!important;
+            border-left:4px solid #d39d37!important;border-radius:7px!important;
+            padding:6px 10px!important;color:#fff!important;
+            font-size:clamp(12px,1.03vw,17px)!important;font-weight:850!important;
+            letter-spacing:.05px!important;line-height:1.22!important;overflow-wrap:anywhere!important;
+            box-shadow:0 2px 7px rgba(22,56,81,.10)!important;}
+        .firm-boceto-numero-pareja{font-size:12px!important;padding:5px 8px!important;}
+        .firm-boceto-meta{color:#536a79!important;font-size:12px!important;
+            font-weight:550!important;margin-top:8px!important;margin-bottom:1px!important;
+            line-height:1.48!important;overflow-wrap:anywhere!important;}
+        .firm-boceto-archivo{color:#657b89!important;font-size:11.5px!important;
+            margin-top:4px!important;line-height:1.4!important;overflow-wrap:anywhere!important;}
+        .firm-boceto-archivo b{color:#476276!important;font-weight:750!important;}
+        .firm-boceto-pair-caption{color:#4a6879!important;font-size:10px!important;
+            font-weight:700!important;margin:2px 0!important;}
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] {padding-top:0!important;}
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] .stLinkButton a,
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] .stButton button,
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] [data-testid="stPopover"] > button {
+            display:flex!important;align-items:center!important;justify-content:center!important;
+            min-height:42px!important;height:42px!important;box-sizing:border-box!important;
+            width:100%!important;padding:6px 7px!important;
+            font-size:11.5px!important;font-weight:700!important;line-height:1.2!important;
+            color:#31445a!important;background:#fff!important;
+            border:1px solid #c9d4de!important;border-radius:9px!important;
+            white-space:normal!important;overflow-wrap:anywhere!important;
+            box-shadow:0 2px 5px rgba(31,53,70,.035)!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_pdf_"] .stLinkButton a,
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_pdf_"] [data-testid="stPopover"] > button {
+            color:white!important;background:#295844!important;border-color:#295844!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_pdf_"] .stLinkButton a:hover,
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_pdf_"] [data-testid="stPopover"] > button:hover {
+            background:#397459!important;color:#fff!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_word_"] button:not(:disabled) {
+            background:#eff4fa!important;border-color:#c1cfde!important;color:#29435f!important;
+        }
+        /* Blue Word glyph built from CSS – no image in assets/ required. */
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_word_"] button:not(:disabled)::before {
+            content:"W"!important;background:#185abd!important;color:#fff!important;
+            display:inline-flex!important;align-items:center!important;justify-content:center!important;
+            min-width:18px!important;height:18px!important;border-radius:3px!important;
+            font-size:11px!important;font-weight:900!important;margin-right:5px!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] .stButton button:disabled {
+            background:#f1f4f6!important;color:#637685!important;border-color:#d8e2e7!important;
+            opacity:1!important;cursor:not-allowed!important;
+            font-weight:650!important;
+        }
+        /* Cuatro accesos documentales y la edición en una sola fila. */
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_actions_"] [data-testid="stHorizontalBlock"] {
+            column-gap:8px!important;align-items:center!important;
+        }
+        /* Editar forma parte de las acciones alineadas: nunca flotante. */
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_edit_"] {
+            position:static!important;width:100%!important;max-width:none!important;
+            min-width:0!important;margin:0!important;padding:0!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_edit_"] [data-testid="stPopover"] > button {
+            background:#f3f6fa!important;border:1px solid #c6d4e1!important;
+            color:#315571!important;box-shadow:0 2px 5px rgba(31,53,70,.035)!important;
+            font-size:11px!important;font-weight:750!important;border-radius:9px!important;
+            min-height:42px!important;height:42px!important;box-sizing:border-box!important;
+            padding:6px 7px!important;width:100%!important;
+            justify-content:center!important;white-space:normal!important;
+        }
+        [data-testid="stAppViewContainer"]:has(.firm-hero)
+          [class*="st-key-firm_archive_edit_"] [data-testid="stPopover"] > button:hover {
+            background:#e7eef6!important;border-color:#9db7cf!important;color:#254966!important;
+        }
+        @media(max-width:1020px){
+          .firm-boceto-numero{font-size:12px!important;}
+          [class*="st-key-firm_archive_actions_"] .stButton button,
+          [class*="st-key-firm_archive_actions_"] .stLinkButton a,
+          [class*="st-key-firm_archive_actions_"] [data-testid="stPopover"] > button{
+            font-size:10px!important;padding:5px 4px!important;}
+        }
+        @media(max-width:740px){
+          [data-testid="stAppViewContainer"]:has(.firm-hero)
+            div[class*="st-key-firm_archive_row_"]{padding:13px 12px!important;}
+          [data-testid="stAppViewContainer"]:has(.firm-hero)
+            [class*="st-key-firm_archive_actions_"] .stLinkButton a,
+          [data-testid="stAppViewContainer"]:has(.firm-hero)
+            [class*="st-key-firm_archive_actions_"] .stButton button,
+          [data-testid="stAppViewContainer"]:has(.firm-hero)
+            [class*="st-key-firm_archive_actions_"] [data-testid="stPopover"] > button{
+              height:auto!important;min-height:42px!important;}
+        }
+        </style>""", unsafe_allow_html=True)
         try:
             registros = _leer_registros_oficios()
         except Exception as error:
@@ -10994,15 +11939,12 @@ def _modulo_lateral_documentos(tipo):
                 st.warning("No fue posible consultar el resguardo Word: " + _mensaje_error_sheets(error))
             # Una ficha para cada C.E.I + Tarjeta cuando ambos están firmados.
             # Las parejas se consultan de la hoja auxiliar únicamente aquí.
-            # Las parejas solo se representan en el archivo completo: las demás
-            # vistas trabajan con expedientes individuales (diccionarios).
-            if vista_firmados == "todos":
-                try:
-                    tipos_archivo = _mapa_tipos_documentales("setf")
-                    lista = _agrupar_firmados_cei_tarjeta(lista, registros, tipos_archivo)
-                except Exception as error:
-                    st.warning("Se mostrarán los documentos por separado porque no "
-                               "pudo leerse su relación: " + _mensaje_error_sheets(error))
+            try:
+                tipos_archivo = _mapa_tipos_documentales("setf")
+                lista = _agrupar_firmados_cei_tarjeta(lista, registros, tipos_archivo)
+            except Exception as error:
+                st.warning("Se mostrarán los documentos por separado porque no "
+                           "pudo leerse su relación: " + _mensaje_error_sheets(error))
 
             # Archivo SETF: una superficie continua y filas compactas, sin
             # duplicar la información ni convertir el estado en un botón.
@@ -11019,114 +11961,111 @@ def _modulo_lateral_documentos(tipo):
                         '</div>', unsafe_allow_html=True)
                     for indice, oficio in enumerate(lista):
                         if isinstance(oficio, tuple):
+                            # Pares C.E.I./Tarjeta: conservar los DOS documentos y sus vínculos.
                             cei, tarjeta = oficio
                             folio_cei = str(cei.get("Folio", "")).strip()
                             numero_cei = str(cei.get("No. de oficio", "")).strip()
                             numero_tarjeta = str(tarjeta.get("No. de oficio", "")).strip()
-                            etiqueta_par_firmados = tipos_archivo.get(
-                                (folio_cei, numero_cei), {}).get(
-                                    "Tipo de documento", "Mensaje C.E.I")
-                            if etiqueta_par_firmados not in ("Mensaje C.E.I", "Intersecretarial", "Tarjeta y oficio"):
-                                etiqueta_par_firmados = "Mensaje C.E.I"
+                            etiqueta_par = tipos_archivo.get((folio_cei, numero_cei), {}).get(
+                                "Tipo de documento", "Mensaje C.E.I")
+                            if etiqueta_par not in ("Mensaje C.E.I", "Intersecretarial"):
+                                etiqueta_par = "Mensaje C.E.I"
                             token_par = hashlib.sha256(
                                 (folio_cei + "|" + numero_cei + "|" + numero_tarjeta).encode("utf-8")
                             ).hexdigest()[:16]
+                            archivos_cei = leer_documentos(cei.get("Firmado", ""))
+                            archivos_tarjeta = leer_documentos(tarjeta.get("Firmado", ""))
+                            word_cei = words_archivados.get((folio_cei, numero_cei))
+                            word_tarjeta = words_archivados.get(("", numero_tarjeta))
+                            ante = leer_documentos(cei.get("Antecedente", ""), incluir_sin_enlace=True)
+                            anex = leer_documentos(cei.get("Anexo", ""))
                             with st.container(key=f"firm_archive_row_par_{token_par}"):
-                                st.markdown(
-                                    '<div class="firm-archive-name">'
-                                    + html.escape(etiqueta_par_firmados)
-                                    + ('</div><div class="firm-archive-meta">' if etiqueta_par_firmados == "Tarjeta y oficio" else ' y Tarjeta</div><div class="firm-archive-meta">')
-                                    + html.escape("Oficio" if etiqueta_par_firmados == "Tarjeta y oficio" else etiqueta_par_firmados) + ': ' + html.escape(numero_cei) +
-                                    ' · Tarjeta: ' + html.escape(numero_tarjeta) +
-                                    ' · ' + html.escape(str(cei.get("Responsable", ""))) +
-                                    '</div>', unsafe_allow_html=True)
-                                st.markdown('<span class="firm-signed-state">Ambos firmados</span>',
-                                            unsafe_allow_html=True)
-                                # C.E.I. y Tarjeta viajan juntos: un unico desplegable
-                                # conserva ambos PDF, sus nombres y el orden de entrega.
-                                col_documentos, col_editable = st.columns(
-                                    2, gap="small", vertical_alignment="top")
-                                with col_documentos:
-                                    documentos_pareja = (
-                                        ("Oficio" if etiqueta_par_firmados == "Tarjeta y oficio" else etiqueta_par_firmados, numero_cei,
-                                         leer_documentos(cei.get("Firmado", ""))),
-                                        ("Tarjeta", numero_tarjeta,
-                                         leer_documentos(tarjeta.get("Firmado", ""))),
+                                col_info, col_estado, col_acc = st.columns(
+                                    [3.10, .86, 5.95], gap="small", vertical_alignment="center")
+                                with col_info:
+                                    st.markdown(
+                                        f'<div class="firm-boceto-label">{html.escape(etiqueta_par.upper())} + TARJETA</div>'
+                                        f'<div class="firm-boceto-numero firm-boceto-numero-pareja">{html.escape(numero_cei)}</div>'
+                                        f'<div class="firm-boceto-pair-caption">Tarjeta</div>'
+                                        f'<div class="firm-boceto-numero firm-boceto-numero-pareja">{html.escape(numero_tarjeta)}</div>'
+                                        f'<div class="firm-boceto-meta">{html.escape(str(cei.get("Responsable") or "No asignado"))}'
+                                        f' · Folio {html.escape(folio_cei or "—")}</div>',
+                                        unsafe_allow_html=True,
                                     )
-                                    if any(archivos for _, _, archivos in documentos_pareja):
-                                        with st.popover("Abrir documentos firmados",
-                                                        use_container_width=True):
-                                            for etiqueta_doc, numero_doc, archivos in documentos_pareja:
-                                                st.caption(f"{etiqueta_doc} · {numero_doc}")
-                                                if archivos:
-                                                    for archivo in archivos:
-                                                        st.link_button(
-                                                            archivo["nombre"], archivo["url"],
-                                                            use_container_width=True,
-                                                            help="Abrir el documento firmado en Drive")
+                                with col_estado:
+                                    st.markdown('<span class="firm-signed-state">Ambos firmados</span>', unsafe_allow_html=True)
+                                with col_acc:
+                                    with st.container(key=f"firm_archive_actions_par_{token_par}"):
+                                        col_pdf, col_word, col_ante, col_anex, col_edit = st.columns(
+                                            [1.22, 1.39, 1.06, .82, 1.07], gap="small", vertical_alignment="center")
+                                        with col_pdf:
+                                            with st.container(key=f"firm_archive_pdf_par_{token_par}"):
+                                                if archivos_cei or archivos_tarjeta:
+                                                    with st.popover("▤ Abrir firmados", use_container_width=True):
+                                                        for etiqueta_doc, num_doc, archivos in (
+                                                            (etiqueta_par, numero_cei, archivos_cei),
+                                                            ("Tarjeta", numero_tarjeta, archivos_tarjeta)):
+                                                            st.markdown(f"**{etiqueta_doc} · {num_doc}**")
+                                                            for archivo in archivos:
+                                                                st.link_button(archivo["nombre"], archivo["url"],
+                                                                               use_container_width=True)
+                                                            if not archivos:
+                                                                st.caption("Sin PDF vinculado")
                                                 else:
-                                                    st.caption("Sin PDF vinculado")
-                                    else:
-                                        st.button("Sin PDF vinculado", disabled=True,
-                                                  key=f"sin_pdf_par_{token_par}",
-                                                  use_container_width=True)
-                                with col_editable:
-                                    word_cei = words_archivados.get((folio_cei, numero_cei))
-                                    word_tarjeta = words_archivados.get(("", numero_tarjeta))
-                                    if word_cei and word_tarjeta:
-                                        with st.popover("Word editable", use_container_width=True):
-                                            st.caption(etiqueta_par_firmados)
-                                            _setf_boton_descarga_word_firma(
-                                                folio_cei, numero_cei, word_cei,
-                                                f"par_cei_{token_par}", en_dialogo=True)
-                                            st.caption("Tarjeta")
-                                            _setf_boton_descarga_word_firma(
-                                                "", numero_tarjeta, word_tarjeta,
-                                                f"par_tar_{token_par}", en_dialogo=True)
-                                    elif word_cei or word_tarjeta:
-                                        info_word = (folio_cei, numero_cei, word_cei,
-                                                     "par_cei") if word_cei else (
-                                                     "", numero_tarjeta, word_tarjeta, "par_tar")
-                                        _setf_boton_descarga_word_firma(
-                                            info_word[0], info_word[1], info_word[2],
-                                            f"{info_word[3]}_{token_par}", en_dialogo=True)
-                                    else:
-                                        st.button("Sin Word editable", disabled=True,
-                                                  key=f"sin_word_par_{token_par}",
-                                                  use_container_width=True)
-                                st.markdown('<div class="firm-archive-meta">'
-                                            'Documentación común de la entrega</div>',
-                                            unsafe_allow_html=True)
-                                with st.container(key=f"firm_archive_support_{token_par}"):
-                                    ca, cb = st.columns(2, gap="small")
-                                    for columna, campo, etiqueta in (
-                                        (ca, "Antecedente", "Antecedentes"),
-                                        (cb, "Anexo", "Anexos"),
-                                    ):
-                                        archivos = leer_documentos(
-                                            cei.get(campo, ""), incluir_sin_enlace=(campo == "Antecedente"))
-                                        with columna:
-                                            if archivos:
-                                                with st.popover(etiqueta, use_container_width=True):
-                                                    for archivo in archivos:
-                                                        # El JSON almacena el orden elegido en el registro.
-                                                        if archivo.get("url"):
-                                                            st.link_button(archivo["nombre"], archivo["url"],
-                                                                           use_container_width=True)
+                                                    st.button("Sin PDF vinculado", disabled=True,
+                                                              key=f"firm_boceto_sin_pdf_par_{token_par}",
+                                                              use_container_width=True)
+                                        with col_word:
+                                            with st.container(key=f"firm_archive_word_par_{token_par}"):
+                                                if word_cei or word_tarjeta:
+                                                    with st.popover("Última versión Word", use_container_width=True):
+                                                        if word_cei:
+                                                            st.caption(etiqueta_par)
+                                                            _setf_boton_descarga_word_firma(
+                                                                folio_cei, numero_cei, word_cei,
+                                                                f"par_cei_{token_par}", en_dialogo=True)
+                                                        if word_tarjeta:
+                                                            st.caption("Tarjeta")
+                                                            _setf_boton_descarga_word_firma(
+                                                                "", numero_tarjeta, word_tarjeta,
+                                                                f"par_tar_{token_par}", en_dialogo=True)
+                                                else:
+                                                    st.button("Sin Word editable", disabled=True,
+                                                              key=f"firm_boceto_sin_word_par_{token_par}",
+                                                              use_container_width=True)
+                                        with col_ante:
+                                            _firmados_mostrar_vinculos(ante, "▤ Antecedentes",
+                                                                      f"firm_boceto_sin_ante_par_{token_par}")
+                                        with col_anex:
+                                            _firmados_mostrar_vinculos(anex, "📎 Anexos",
+                                                                      f"firm_boceto_sin_anex_par_{token_par}")
+                                        with col_edit:
+                                            if _permiso_vinculos(cei) or _permiso_vinculos(tarjeta):
+                                                with st.container(key=f"firm_archive_edit_par_{token_par}"):
+                                                    with st.popover("✎ Editar datos", use_container_width=True):
+                                                        st.markdown("**Documentos vinculados**")
+                                                        documento_editar = st.selectbox(
+                                                            "Documento a editar", (etiqueta_par, "Tarjeta"),
+                                                            key=f"firm_boceto_documento_{token_par}")
+                                                        if documento_editar == "Tarjeta":
+                                                            _firmados_editor_compacto(
+                                                                tarjeta, f"tarjeta_{token_par}",
+                                                                _fecha_firma(tarjeta) or hoy)
                                                         else:
-                                                            st.caption(archivo["nombre"] + " · Enlace pendiente")
+                                                            _firmados_editor_compacto(
+                                                                cei, f"cei_{token_par}", _fecha_firma(cei) or hoy)
                                             else:
-                                                st.button(etiqueta, disabled=True,
-                                                          key=f"sin_{campo}_{token_par}",
+                                                st.button("✎ Editar datos", disabled=True,
+                                                          key=f"firm_boceto_sin_editar_par_{token_par}",
                                                           use_container_width=True)
                             continue
+
                         folio = str(oficio.get("Folio", "")).strip()
                         numero = str(oficio.get("No. de oficio", "")).strip()
                         responsable = str(oficio.get("Responsable", "") or "No asignado").strip()
                         documentos = {
                             "firmado": leer_documentos(oficio.get("Firmado", "")),
-                            "antecedentes": leer_documentos(
-                                oficio.get("Antecedente", ""), incluir_sin_enlace=True),
+                            "antecedentes": leer_documentos(oficio.get("Antecedente", ""), incluir_sin_enlace=True),
                             "anexos": leer_documentos(oficio.get("Anexo", "")),
                         }
                         fecha = _fecha_firma(oficio)
@@ -11136,105 +12075,67 @@ def _modulo_lateral_documentos(tipo):
                                   if documentos["firmado"] else "")
                         if not titulo or re.fullmatch(r"Documento \d+", titulo, re.I):
                             titulo = numero or (f"Folio {folio}" if folio else "Sin número")
+                        etiqueta_numero, numero_visual = _firmados_numero_visual(oficio, titulo, mapa_envios)
                         token = hashlib.sha256(
                             (folio + "|" + numero + "|" + str(indice)).encode("utf-8")
                         ).hexdigest()[:16]
-                        word_firma = words_archivados.get((folio, numero))
-                        if not firmado_realmente:
-                            # Enviados a firma no se mezclan con el archivo firmado.
-                            # La bandeja En firma muestra su acceso independiente.
-                            word_firma = None
+                        word_firma = words_archivados.get((folio, numero)) if firmado_realmente else None
                         with st.container(key=f"firm_archive_row_{token}"):
-                            # Un bloque de expediente y dos niveles de acciones.
-                            # Las filas conservan su alineación aunque no tengan Word.
-                            col_info, col_estado, col_acciones = st.columns(
-                                [4.2, 0.9, 4.5], gap="medium", vertical_alignment="center"
-                            )
+                            col_info, col_estado, col_acc = st.columns(
+                                [3.10, .86, 5.95], gap="small", vertical_alignment="center")
                             with col_info:
+                                otro_titulo = (f'<div class="firm-boceto-archivo"><b>Archivo:</b> {html.escape(titulo)}</div>'
+                                               if numero_visual != titulo else "")
                                 st.markdown(
-                                    f'<div class="firm-archive-name">{html.escape(titulo)}</div>'
-                                    f'<div class="firm-archive-meta">'
-                                    f'Folio {html.escape(folio or "—")} · '
-                                    f'{html.escape(responsable)} · '
-                                    f'{html.escape(fecha_texto)}'
-                                    '</div>', unsafe_allow_html=True)
+                                    f'<div class="firm-boceto-label">{html.escape(etiqueta_numero)}</div>'
+                                    f'<div class="firm-boceto-numero">{html.escape(numero_visual)}</div>'
+                                    f'<div class="firm-boceto-meta">Folio {html.escape(folio or "—")}'
+                                    f' · {html.escape(responsable)} · {html.escape(fecha_texto)}</div>'
+                                    + otro_titulo, unsafe_allow_html=True,
+                                )
                             with col_estado:
-                                if firmado_realmente:
-                                    st.markdown('<span class="firm-signed-state">Firmado</span>', unsafe_allow_html=True)
-                                else:
-                                    st.markdown('<span class="firm-pending-state">En trámite</span>', unsafe_allow_html=True)
-                            with col_acciones:
-                                # Acciones principales: PDF oficial y editable.
-                                with st.container(key=f"firm_archive_main_{token}"):
-                                    col_firmado, col_word = st.columns(
-                                        2, gap="small", vertical_alignment="top"
-                                    )
-                                    with col_firmado:
+                                st.markdown('<span class="firm-signed-state">Firmado</span>' if firmado_realmente
+                                            else '<span class="firm-pending-state">En trámite</span>',
+                                            unsafe_allow_html=True)
+                            with col_acc:
+                                with st.container(key=f"firm_archive_actions_{token}"):
+                                    col_pdf, col_word, col_ante, col_anex, col_edit = st.columns(
+                                        [1.22, 1.39, 1.06, .82, 1.07], gap="small", vertical_alignment="center")
+                                    with col_pdf:
                                         with st.container(key=f"firm_archive_pdf_{token}"):
-                                            archivos = documentos["firmado"]
-                                            if not firmado_realmente:
-                                                st.button("Firmado pendiente", key=f"firm_arch_bloq_{token}",
-                                                          disabled=True, use_container_width=True)
-                                            elif len(archivos) == 1:
-                                                st.link_button(
-                                                    "Abrir firmado", archivos[0]["url"],
-                                                    use_container_width=True,
-                                                    help=f'Abrir en Drive: {archivos[0]["nombre"]}',
-                                                )
-                                            elif len(archivos) > 1:
-                                                with st.popover("Abrir firmado", use_container_width=True):
-                                                    st.caption(f"{len(archivos)} archivos firmados")
-                                                    for archivo in archivos:
-                                                        st.link_button(archivo["nombre"], archivo["url"],
-                                                                       use_container_width=True)
+                                            if firmado_realmente:
+                                                _firmados_documento_principal(documentos["firmado"], token)
                                             else:
-                                                st.button("Sin PDF vinculado", key=f"firm_arch_vacio_firmado_{token}",
-                                                          disabled=True, use_container_width=True,
-                                                          help="No se ha vinculado un documento firmado")
+                                                st.button("Firmado pendiente", disabled=True,
+                                                          key=f"firm_boceto_en_firma_{token}",
+                                                          use_container_width=True)
                                     with col_word:
-                                        if word_firma:
-                                            _setf_boton_descarga_word_firma(
-                                                folio, numero, word_firma, token, en_dialogo=True
-                                            )
-                                            nombre_word = Path(str(word_firma.get("Nombre") or "oficio.docx")).name
-                                            st.markdown(
-                                                '<div class="firm-word-filename" title="'
-                                                + html.escape(nombre_word, quote=True)
-                                                + '">Archivo: ' + html.escape(nombre_word) + '</div>',
-                                                unsafe_allow_html=True,
-                                            )
-                                        else:
-                                            st.button("Sin Word editable", key=f"firm_arch_sin_word_{token}",
-                                                      disabled=True, use_container_width=True,
-                                                      help="Este expediente no cuenta con Word resguardado")
-                                            st.markdown('<div class="firm-word-filename">No disponible</div>',
-                                                        unsafe_allow_html=True)
-
-                                # Documentación complementaria, en una fila secundaria.
-                                with st.container(key=f"firm_archive_support_{token}"):
-                                    col_ante, col_anex = st.columns(
-                                        2, gap="small", vertical_alignment="center"
-                                    )
-                                    for columna, categoria, etiqueta in (
-                                        (col_ante, "antecedentes", "Antecedentes"),
-                                        (col_anex, "anexos", "Anexos"),
-                                    ):
-                                        archivos = documentos[categoria]
-                                        with columna:
-                                            if archivos:
-                                                with st.popover(etiqueta, use_container_width=True):
-                                                    # No se numeran ni se ordenan alfabeticamente;
-                                                    # se conserva la secuencia registrada en Sheets.
-                                                    for archivo in archivos:
-                                                        if archivo.get("url"):
-                                                            st.link_button(archivo["nombre"], archivo["url"],
-                                                                           use_container_width=True)
-                                                        else:
-                                                            st.caption(archivo["nombre"] + " · Enlace pendiente")
+                                        with st.container(key=f"firm_archive_word_{token}"):
+                                            if word_firma:
+                                                _setf_boton_descarga_word_firma(
+                                                    folio, numero, word_firma, token, en_dialogo=True,
+                                                    etiqueta_boton="Última versión Word")
                                             else:
-                                                st.button(etiqueta, key=f"firm_arch_vacio_{categoria}_{token}",
-                                                          disabled=True, use_container_width=True,
-                                                          help="No hay documentos vinculados")
+                                                st.button("Sin Word editable", disabled=True,
+                                                          key=f"firm_boceto_sin_word_{token}",
+                                                          use_container_width=True)
+                                    with col_ante:
+                                        _firmados_mostrar_vinculos(
+                                            documentos["antecedentes"], "▤ Antecedentes",
+                                            f"firm_boceto_sin_ante_{token}")
+                                    with col_anex:
+                                        _firmados_mostrar_vinculos(
+                                            documentos["anexos"], "📎 Anexos",
+                                            f"firm_boceto_sin_anex_{token}")
+                                    with col_edit:
+                                        if firmado_realmente and _permiso_vinculos(oficio):
+                                            with st.container(key=f"firm_archive_edit_{token}"):
+                                                with st.popover("✎ Editar datos", use_container_width=True):
+                                                    _firmados_editor_compacto(oficio, token, fecha or hoy)
+                                        else:
+                                            st.button("✎ Editar datos", disabled=True,
+                                                      key=f"firm_boceto_sin_editar_{token}",
+                                                      use_container_width=True)
 
         else:
             st.markdown(
@@ -11328,20 +12229,7 @@ def _modulo_lateral_documentos(tipo):
 
         # La edición autorizada de la fecha conserva su funcionalidad, pero
         # queda fuera de las tres acciones principales de cada oficio.
-        # En SETF el archivo completo contiene tanto registros individuales
-        # (dict) como parejas vinculadas (tuple: C.E.I./Oficio y Tarjeta).
-        # Descomponerlas antes de consultar .get() para la edición de fechas.
-        registros_para_edicion = (
-            documento
-            for elemento in lista
-            for documento in (elemento if isinstance(elemento, tuple) else (elemento,))
-            if isinstance(documento, dict)
-        )
-        editables = [
-            r for r in registros_para_edicion
-            if normalizar_texto(r.get("Estatus", "")) == "firmado"
-            and puede_editar_responsable(r.get("Responsable", ""))
-        ]
+        editables = _filtrar_firmados_editables(lista)
         if editables:
             with st.expander("Administración · fecha de recepción del oficio firmado", expanded=False):
                 registros_editables = {
@@ -11712,15 +12600,11 @@ def _modulo_lateral_documentos(tipo):
         return {"dias": dias, "manual": manual, "automatico": automatico,
                 "urgente": (manual or automatico) and not _finalizado_urgencia(registro)}
 
-    # Cada registro se evalúa UNA vez por interacción. Antes la misma fecha
-    # se analizaba varias veces para filtrar, ordenar, contar y dibujar tarjetas.
-    prioridades = {id(r): _prioridad_urgencia(r) for r in registros}
-    lista = [r for r in registros if prioridades[id(r)]["urgente"]]
-    lista.sort(key=lambda r: (prioridades[id(r)]["dias"] is not None,
-                              prioridades[id(r)]["dias"] or -1), reverse=True)
-    antiguedades = [prioridades[id(r)]["dias"] for r in lista
-                    if prioridades[id(r)]["dias"] is not None]
-    manuales = sum(prioridades[id(r)]["manual"] for r in lista)
+    lista = [r for r in registros if _prioridad_urgencia(r)["urgente"]]
+    lista.sort(key=lambda r: (_prioridad_urgencia(r)["dias"] is not None,
+                              _prioridad_urgencia(r)["dias"] or -1), reverse=True)
+    antiguedades = [d for r in lista if (d := _prioridad_urgencia(r)["dias"]) is not None]
+    manuales = sum(_prioridad_urgencia(r)["manual"] for r in lista)
     proximos = sum(4 <= d <= 5 for r in registros if not _finalizado_urgencia(r)
                   if (d := _dias_desde_recepcion(r.get("Fecha de recepción"))) is not None)
     max_antiguedad = max(antiguedades) if antiguedades else None
@@ -12193,7 +13077,7 @@ def _modulo_lateral_documentos(tipo):
     for indice, oficio in enumerate(filtrados):
         folio = str(oficio.get("Folio", "")).strip()
         numero = str(oficio.get("No. de oficio", "")).strip()
-        prioridad = prioridades[id(oficio)]
+        prioridad = _prioridad_urgencia(oficio)
         dias = prioridad["dias"]
         fecha = str(oficio.get("Fecha de recepción", "")).strip() or "No registrada"
         fecha_visual = fecha
@@ -12327,6 +13211,18 @@ _MINUTAS_EXTERNAS_CAMPOS = [
     "Registrado por", "Fecha de registro",
 ]
 
+# Las bajas de minutas NO eliminan filas físicas ni reutilizan consecutivos:
+# el libro maestro conserva íntegros los datos y fórmulas originales.
+_MINUTAS_BAJAS_CAMPOS = [
+    "Identificador", "Origen", "Clave", "Asunto", "Fecha", "Proyecto",
+    "Enlace", "Dado de baja por", "Fecha de baja",
+]
+# Formato histórico YA EXISTENTE en Control Interno SETF (seis columnas).
+# La aplicación debe reutilizarlo y conservar las bajas anteriores.
+_MINUTAS_BAJAS_CAMPOS_HISTORICOS = [
+    "Identificador", "Clave", "Asunto original", "Motivo", "Eliminado por", "Fecha de baja",
+]
+
 
 def _id_libro_minutas_setf():
     try:
@@ -12371,7 +13267,28 @@ def _cliente_gspread_minutas_setf():
             "https://www.googleapis.com/auth/drive",
         ],
     )
-    return gspread.authorize(credenciales)
+    cliente = gspread.authorize(credenciales)
+    # La cuenta de servicio comparte cuota con todos los usuarios del sistema.
+    # Reintentar solamente lecturas limitadas por cuota (429): NUNCA repetir una
+    # escritura, pues pudo haberse ejecutado aunque la respuesta fallara.
+    transporte = getattr(cliente, "http_client", cliente)
+    solicitud = getattr(transporte, "request", None)
+    if solicitud is not None:
+        def _solicitud_minutas_con_reintento(*args, **kwargs):
+            metodo = str(kwargs.get("method", args[0] if args else "GET")).upper()
+            for intento in range(4):
+                try:
+                    return solicitud(*args, **kwargs)
+                except gspread.exceptions.APIError as exc:
+                    codigo = getattr(getattr(exc, "response", None), "status_code", None)
+                    if metodo != "GET" or codigo != 429 or intento == 3:
+                        raise
+                    # Pausas acotadas: absorben picos de lecturas de la misma
+                    # cuenta de servicio, sin reintentar altas ni bajas.
+                    espera = (4, 10, 20)[intento] + random.uniform(0, 0.6)
+                    time.sleep(espera)
+        transporte.request = _solicitud_minutas_con_reintento
+    return cliente
 
 
 def _hoja_minutas_setf():
@@ -12473,16 +13390,13 @@ def _url_minuta_segura(url):
 
 @st.cache_data(ttl=25, max_entries=4, show_spinner=False)
 def _minutas_vista_compartida(libro_id):
-    """Snapshot de consulta; NUNCA se usa para comprobar escrituras.
-
-    Incluye MINUTAS y auxiliares para evitar tres/cuatro lecturas por clic.
-    """
+    """Snapshot de consulta; NUNCA se usa para comprobar escrituras."""
     libro, hoja = _hoja_minutas_setf_por_libro(libro_id)
     return (
         _filas_minutas_setf(hoja),
         _filas_minutas_externas_setf(libro),
         _vinculos_minutas_setf(libro),
-        _bajas_minutas_setf(libro),
+        _minutas_bajas_setf(libro),
     )
 
 
@@ -12573,11 +13487,16 @@ def _hoja_minutas_externas_setf(libro, crear=False):
 
 
 def _filas_minutas_externas_setf(libro):
-    hoja = _hoja_minutas_externas_setf(libro)
-    if hoja is None:
+    # Leer encabezados y registros juntos: una consulta, no dos.
+    try:
+        hoja = libro.worksheet("MINUTAS_EXTERNAS_APP")
+    except gspread.WorksheetNotFound:
         return []
+    filas = hoja.get_all_values()
+    if not filas or filas[0] != _MINUTAS_EXTERNAS_CAMPOS:
+        raise ValueError("La pestaña MINUTAS_EXTERNAS_APP tiene encabezados distintos; no se realizaron cambios.")
     salida = []
-    for posicion, fila in enumerate(hoja.get_all_values()[1:], start=2):
+    for posicion, fila in enumerate(filas[1:], start=2):
         datos = (list(fila) + [""] * len(_MINUTAS_EXTERNAS_CAMPOS))[:len(_MINUTAS_EXTERNAS_CAMPOS)]
         clave, asunto, fecha, proyecto, enlace, *_ = datos
         if asunto or clave:
@@ -12621,6 +13540,254 @@ def _clave_vinculo_minuta_setf(registro):
     return f"{registro['origen']}|{registro['fila']}|{registro['numero']}"
 
 
+def _normalizar_cabecera_baja_minuta(texto):
+    """Normaliza diferencias visuales de encabezado, nunca datos de minutas."""
+    valor = unicodedata.normalize("NFKD", str(texto or "").replace("\ufeff", ""))
+    valor = "".join(c for c in valor if not unicodedata.combining(c))
+    return " ".join(valor.casefold().strip().rstrip(":.").split())
+
+
+def _mapa_columnas_bajas_minutas(ws, permitir_inicializar=False, encabezados=None):
+    """Detecta bitácora histórica de seis columnas o formato nuevo de nueve.
+
+    No cambia ni reordena la hoja si ya tiene datos. Una pestaña vacía puede
+    inicializarse con el formato histórico para mantener el libro institucional.
+    """
+    presentes = list(encabezados) if encabezados is not None else ws.row_values(1)
+    if not any(str(x).strip() for x in presentes):
+        if permitir_inicializar:
+            contenido = ws.get_all_values()
+            if not any(str(celda).strip() for fila in contenido for celda in fila):
+                ancho = len(_MINUTAS_BAJAS_CAMPOS_HISTORICOS)
+                ws.update(range_name=f"A1:{chr(64 + ancho)}1",
+                          values=[_MINUTAS_BAJAS_CAMPOS_HISTORICOS], value_input_option="RAW")
+                presentes = ws.row_values(1)
+            else:
+                raise ValueError(
+                    "MINUTAS_BAJAS_APP no tiene encabezados, pero contiene datos. "
+                    "No se modificó ninguna fila. Revisa la fila 1.")
+        else:
+            raise ValueError(
+                "MINUTAS_BAJAS_APP existe, pero tiene encabezados vacíos; "
+                "no se modificó ninguna fila.")
+    cabeceras = [_normalizar_cabecera_baja_minuta(x) for x in presentes]
+    nombres_conocidos = {_normalizar_cabecera_baja_minuta(x) for x in
+                         (_MINUTAS_BAJAS_CAMPOS_HISTORICOS + _MINUTAS_BAJAS_CAMPOS)}
+    repetidas = [x for x in cabeceras if x in nombres_conocidos and cabeceras.count(x) > 1]
+    if repetidas:
+        raise ValueError("MINUTAS_BAJAS_APP repite la columna '" + repetidas[0] + "'.")
+    esquemas = (_MINUTAS_BAJAS_CAMPOS_HISTORICOS, _MINUTAS_BAJAS_CAMPOS)
+    for esquema in esquemas:
+        esperadas = [_normalizar_cabecera_baja_minuta(x) for x in esquema]
+        if all(c in cabeceras for c in esperadas):
+            if any(cabeceras.count(c) != 1 for c in esperadas):
+                repetidas = [x for x, n in zip(esquema, esperadas) if cabeceras.count(n) != 1]
+                raise ValueError("MINUTAS_BAJAS_APP repite la columna '" + repetidas[0] + "'.")
+            return {campo: cabeceras.index(_normalizar_cabecera_baja_minuta(campo))
+                    for campo in esquema}, len(presentes)
+    encabezados = ", ".join(str(x) for x in presentes) or "(vacío)"
+    raise ValueError(
+        "MINUTAS_BAJAS_APP tiene un formato de encabezados no reconocido. "
+        "Se admiten los seis campos históricos o los nueve campos de la V7. "
+        "Faltan las columnas de uno de esos dos esquemas completos. "
+        "Encabezados encontrados: " + encabezados + ". No se alteraron los datos.")
+
+
+def _hoja_bajas_minutas_setf(libro, crear=False):
+    """Abre la bitácora de bajas sin reordenar ni sobrescribir registros anteriores."""
+    nombre = "MINUTAS_BAJAS_APP"
+    try:
+        ws = libro.worksheet(nombre)
+    except gspread.WorksheetNotFound:
+        if not crear:
+            return None
+        ws = libro.add_worksheet(title=nombre, rows=1000, cols=len(_MINUTAS_BAJAS_CAMPOS_HISTORICOS))
+        ws.append_row(_MINUTAS_BAJAS_CAMPOS_HISTORICOS, value_input_option="RAW")
+    # Si la hoja ya existe pero está completamente vacía, la consulta no necesita
+    # modificarla: simplemente todavía no existen minutas dadas de baja.
+    # En el primer guardado de bajas (crear=True) se instalará su encabezado.
+    if not crear and not any(str(x).strip() for x in ws.row_values(1)):
+        contenido = ws.get_all_values()
+        if not any(str(celda).strip() for fila in contenido for celda in fila):
+            return None
+    _mapa_columnas_bajas_minutas(ws, permitir_inicializar=crear)
+    return ws
+
+
+def _minutas_bajas_setf(libro):
+    """Una única lectura de valores para consultar las bajas ya registradas.
+
+    Antes se consultaban los encabezados hasta tres veces y luego las filas;
+    eso consumía cuota compartida en cada refresco y cada baja múltiple.
+    """
+    try:
+        ws = libro.worksheet("MINUTAS_BAJAS_APP")
+    except gspread.WorksheetNotFound:
+        return set()
+    filas = ws.get_all_values()
+    if not filas or not any(str(celda).strip() for fila in filas for celda in fila):
+        return set()
+    posiciones, _ = _mapa_columnas_bajas_minutas(ws, encabezados=filas[0])
+    col = posiciones["Identificador"]
+    return {str(fila[col]).strip() for fila in filas[1:]
+            if len(fila) > col and str(fila[col]).strip()}
+
+
+def _minutas_registro_fresco(registro, libro, hoja_maestra):
+    """Comprueba origen, fila y clave sin confiar en una caché al editar/borrar."""
+    origen = str(registro.get("origen", ""))
+    if origen == "MINUTAS":
+        ws = hoja_maestra
+        lista = _filas_minutas_setf(ws)
+    elif origen == "MINUTAS_EXTERNAS_APP":
+        ws = _hoja_minutas_externas_setf(libro)
+        if ws is None:
+            raise ValueError("Ya no existe la pestaña de minutas externas.")
+        lista = _filas_minutas_externas_setf(libro)
+    else:
+        raise ValueError("Origen de minuta desconocido.")
+    encontradas = [x for x in lista if x["fila"] == registro.get("fila")
+                   and x["numero"] == registro.get("numero") and x["registrada"]]
+    if len(encontradas) != 1:
+        raise ValueError("La minuta cambió de posición o clave. Actualiza la página antes de continuar.")
+    actual = encontradas[0]
+    if any(str(actual[k]) != str(registro.get(k, ""))
+           for k in ("asunto", "fecha", "proyecto")):
+        raise ValueError("Los datos de esta minuta cambiaron en Sheets. Actualiza antes de modificarla.")
+    return ws, actual
+
+
+def _minutas_fecha_edicion(valor):
+    """Normaliza una fecha escrita por el usuario como DD/MM/AAAA."""
+    texto = str(valor or "").strip()
+    try:
+        return datetime.strptime(texto, "%d/%m/%Y").strftime("%d/%m/%Y")
+    except ValueError as exc:
+        raise ValueError("Captura una fecha válida en formato DD/MM/AAAA.") from exc
+
+
+def _minutas_celda_asunto_editada(hoja, fila, asunto_original, asunto_nuevo):
+    """Mantiene fórmulas HYPERLINK existentes al editar el asunto del maestro."""
+    actual = str(hoja.acell(f"B{fila}", value_render_option="FORMULA").value or "")
+    if asunto_original == asunto_nuevo:
+        return actual  # La celda no cambia, incluso si tenía una fórmula distinta.
+    if actual.startswith("="):
+        patron = r'^=HYPERLINK\(\s*"((?:[^"]|"")*)"\s*[,;]'
+        coincidencia = re.match(patron, actual, flags=re.IGNORECASE)
+        if not coincidencia:
+            raise ValueError("El asunto contiene una fórmula no reconocida. Edítalo directamente en Sheets para preservarla.")
+        enlace = coincidencia.group(1).replace('""', '"')
+        enlace = _url_minuta_segura(enlace)
+        return '=HYPERLINK("' + enlace.replace('"', '""') + '","' + asunto_nuevo.replace('"', '""') + '")'
+    return _texto_sheets_seguro(asunto_nuevo)
+
+
+def _editar_datos_minuta_setf(registro, asunto, fecha, proyecto):
+    """Edita metadatos sin alterar folio, fórmulas de A, link E ni ID del registro."""
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Solo se permite editar minutas desde SETF.")
+    asunto = str(asunto or "").strip()
+    proyecto = str(proyecto or "").strip()
+    if not 1 <= len(asunto) <= 1000 or not 1 <= len(proyecto) <= 180:
+        raise ValueError("El asunto y el proyecto son obligatorios y deben tener una longitud válida.")
+    fecha = _minutas_fecha_edicion(fecha)
+    with _candado_minutas_instancia():
+        libro, hoja = _hoja_minutas_setf()
+        if _clave_vinculo_minuta_setf(registro) in _minutas_bajas_setf(libro):
+            raise ValueError("Esta minuta fue dada de baja; actualiza la consulta.")
+        ws, actual = _minutas_registro_fresco(registro, libro, hoja)
+        fila = actual["fila"]
+        if actual["origen"] == "MINUTAS":
+            valor_asunto = _minutas_celda_asunto_editada(ws, fila, actual["asunto"], asunto)
+            ws.update(range_name=f"B{fila}:D{fila}",
+                      values=[[valor_asunto, fecha, _texto_sheets_seguro(proyecto)]],
+                      value_input_option="USER_ENTERED")
+        else:
+            # La clave externa y su vinculación no se modifican al editar metadatos.
+            ws.update(range_name=f"B{fila}:D{fila}",
+                      values=[[_texto_sheets_seguro(asunto), fecha, _texto_sheets_seguro(proyecto)]],
+                      value_input_option="RAW")
+    _minutas_vista_compartida.clear()
+    return True
+
+
+def _dar_baja_minutas_lote_setf(registros):
+    """Baja lógica en lote: oculta de la app, conserva maestro y hoja de auditoría.
+
+    NO elimina archivos de Drive, no borra filas y no libera folios reservados.
+    La comprobación y la escritura no son una transacción distribuida.
+    """
+    exigir_sesion()
+    if _area_activa_validada() != "setf" or not puede_administrar_oficios_actual():
+        raise PermissionError("Solo la administración documental de SETF puede eliminar minutas.")
+    if not registros or len(registros) > 100:
+        raise ValueError("Selecciona entre 1 y 100 minutas para dar de baja.")
+    identidades = [_clave_vinculo_minuta_setf(r) for r in registros]
+    if len(set(identidades)) != len(identidades):
+        raise ValueError("La selección contiene una misma minuta más de una vez.")
+    with _candado_minutas_instancia():
+        libro, hoja = _hoja_minutas_setf()
+        bajas_anteriores = _minutas_bajas_setf(libro)
+        if set(identidades) & bajas_anteriores:
+            raise ValueError("Una minuta ya fue dada de baja. Actualiza el listado.")
+        # Una sola lectura por hoja, incluso con 100 seleccionadas:
+        # evita 100 consultas completas a Google Sheets.
+        origenes = {str(r.get("origen", "")) for r in registros}
+        if not origenes.issubset({"MINUTAS", "MINUTAS_EXTERNAS_APP"}):
+            raise ValueError("La selección contiene un origen de minuta desconocido.")
+        frescos = []
+        if "MINUTAS" in origenes:
+            frescos.extend(_filas_minutas_setf(hoja))
+        if "MINUTAS_EXTERNAS_APP" in origenes:
+            frescos.extend(_filas_minutas_externas_setf(libro))
+        por_identidad = {_clave_vinculo_minuta_setf(r): r for r in frescos}
+        validados = []
+        vinculos = _vinculos_minutas_setf(libro)
+        for registro in registros:
+            clave = _clave_vinculo_minuta_setf(registro)
+            actual = por_identidad.get(clave)
+            if actual is None or not actual["registrada"]:
+                raise ValueError("Una minuta cambió de posición o clave. Actualiza la página.")
+            if any(str(actual[k]) != str(registro.get(k, ""))
+                   for k in ("asunto", "fecha", "proyecto")):
+                raise ValueError("Los datos de una minuta cambiaron en Sheets. Actualiza antes de continuar.")
+            enlace = vinculos.get(clave, actual.get("enlace", ""))
+            validados.append((clave, actual, enlace))
+        ws = _hoja_bajas_minutas_setf(libro, crear=True)
+        # Otra lectura antes del append, para detectar bajas añadidas en otra sesión.
+        if set(identidades) & _minutas_bajas_setf(libro):
+            raise ValueError("Alguna minuta ya fue eliminada por otra sesión. Actualiza la consulta.")
+        marca = datetime.now().astimezone().isoformat(timespec="seconds")
+        usuario = identificador_sesion()
+        posiciones, ancho = _mapa_columnas_bajas_minutas(ws)
+        filas = []
+        for clave, actual, enlace in validados:
+            if "Asunto original" in posiciones:
+                # Compatibilidad sin migraciones con el historial real de seis columnas.
+                datos_baja = {
+                    "Identificador": clave,
+                    "Clave": actual["numero"],
+                    "Asunto original": actual["asunto"],
+                    "Motivo": "Baja administrativa desde Control Documental",
+                    "Eliminado por": usuario,
+                    "Fecha de baja": marca,
+                }
+            else:
+                # Compatible con eventuales instalaciones que usen nueve columnas.
+                datos_baja = dict(zip(_MINUTAS_BAJAS_CAMPOS, [
+                    clave, actual["origen"], actual["numero"], actual["asunto"],
+                    actual["fecha"], actual["proyecto"], enlace, usuario, marca,
+                ]))
+            fila = [""] * ancho
+            for campo, valor in datos_baja.items():
+                fila[posiciones[campo]] = valor
+            filas.append(fila)
+        ws.append_rows(filas, value_input_option="RAW")
+    _minutas_vista_compartida.clear()
+    return len(filas)
+
+
 def _hoja_vinculos_minutas_setf(libro, crear=False):
     """Enlaces manuales en pestaña auxiliar, sin editar fórmulas de MINUTAS."""
     nombre = "MINUTAS_ENLACES_APP"
@@ -12638,11 +13805,17 @@ def _hoja_vinculos_minutas_setf(libro, crear=False):
 
 
 def _vinculos_minutas_setf(libro):
-    ws = _hoja_vinculos_minutas_setf(libro)
-    if ws is None:
+    """Consulta enlaces y valida encabezados usando un solo lote de valores."""
+    try:
+        ws = libro.worksheet("MINUTAS_ENLACES_APP")
+    except gspread.WorksheetNotFound:
         return {}
+    filas = ws.get_all_values()
+    cabeceras = ["Identificador", "Enlace", "Modificado por", "Fecha de modificación"]
+    if not filas or filas[0] != cabeceras:
+        raise ValueError("La pestaña de enlaces tiene encabezados inesperados; no se guardó nada.")
     return {str(r[0]).strip(): str(r[1]).strip()
-            for fila in ws.get_all_values()[1:]
+            for fila in filas[1:]
             if (r := (list(fila) + ["", ""]))[0].strip()}
 
 
@@ -12698,180 +13871,6 @@ def _eliminar_vinculo_minuta_setf(registro):
                       values=[valores], value_input_option="RAW")
         else:
             ws.append_row(valores, value_input_option="RAW")
-    _minutas_vista_compartida.clear()
-    return True
-
-
-# La baja de minutas es lógica: no se eliminan filas históricas, fórmulas de
-# consecutivos ni documentos de Drive. Se conserva quién y cuándo la dio de baja.
-_MINUTAS_BAJAS_CAMPOS = [
-    "Identificador", "Clave", "Asunto original", "Motivo", "Eliminado por", "Fecha de baja",
-]
-
-
-def _hoja_bajas_minutas_setf(libro, crear=False):
-    nombre = "MINUTAS_BAJAS_APP"
-    try:
-        hoja = libro.worksheet(nombre)
-    except gspread.WorksheetNotFound:
-        if not crear:
-            return None
-        hoja = libro.add_worksheet(title=nombre, rows=1000, cols=len(_MINUTAS_BAJAS_CAMPOS))
-        hoja.append_row(_MINUTAS_BAJAS_CAMPOS, value_input_option="RAW")
-    if hoja.row_values(1) != _MINUTAS_BAJAS_CAMPOS:
-        raise ValueError("MINUTAS_BAJAS_APP tiene encabezados diferentes; no se modificó ningún dato.")
-    return hoja
-
-
-def _bajas_minutas_setf(libro, hoja=None):
-    """Identificadores retirados; permite reutilizar la hoja ya consultada.
-
-    El snapshot de consulta sigue leyendo información fresca según su TTL;
-    una operación de escritura debe verificar bajas reales, sin usar caché.
-    """
-    if hoja is None:
-        hoja = _hoja_bajas_minutas_setf(libro)
-    if hoja is None:
-        return set()
-    # Basta leer la columna A: el resto contiene datos de auditoría extensos.
-    return {str(ident).strip() for ident in hoja.col_values(1)[1:]
-            if str(ident).strip()}
-
-
-def _minuta_registro_vigente_setf(registro, libro, hoja_maestra):
-    """Releer la fila real y rechazar cambios concurrentes o referencias obsoletas."""
-    origen = str(registro.get("origen", ""))
-    try:
-        fila = int(registro["fila"])
-    except (ValueError, TypeError, KeyError) as exc:
-        raise ValueError("No se pudo identificar la fila original de la minuta.") from exc
-    if fila < 2 or origen not in ("MINUTAS", "MINUTAS_EXTERNAS_APP"):
-        raise ValueError("El origen de esta minuta no es válido.")
-    if origen == "MINUTAS":
-        hoja = hoja_maestra
-    else:
-        hoja = _hoja_minutas_externas_setf(libro)
-        if hoja is None:
-            raise ValueError("No existe la pestaña de minutas externas.")
-    valores = hoja.row_values(fila)
-    valores = (list(valores) + [""] * 5)[:5]
-    actual = {
-        "numero": str(valores[0]).strip() or ("Sin clave" if origen != "MINUTAS" else ""),
-        "asunto": str(valores[1]).strip(),
-        "fecha": str(valores[2]).strip(),
-        "proyecto": str(valores[3]).strip(),
-    }
-    for campo in ("numero", "asunto", "fecha", "proyecto"):
-        if actual[campo] != str(registro.get(campo, "")).strip():
-            raise ValueError(
-                "Esta minuta cambió en Google Sheets desde que abriste la página. "
-                "Recarga antes de editarla o eliminarla. No se modificaron datos."
-            )
-    return hoja, fila
-
-
-def _fecha_edicion_minuta_setf(texto):
-    """Acepta los formatos observados en las hojas sin adivinar fechas."""
-    for formato in ("%d/%m/%Y", "%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y"):
-        try:
-            return datetime.strptime(str(texto).strip(), formato).date()
-        except ValueError:
-            pass
-    return None
-
-
-def _asunto_con_hipervinculo_minuta_setf(hoja, fila, asunto):
-    """Preserva enlaces HYPERLINK en la columna B de la hoja maestra."""
-    formula = str(hoja.acell(f"B{fila}", value_render_option="FORMULA").value or "").strip()
-    if formula.startswith("="):
-        patron = r'^=HYPERLINK\(\s*"((?:[^"]|"")*)"\s*[,;]\s*"(?:[^"]|"")*"\s*\)$'
-        coincidencia = re.fullmatch(patron, formula, flags=re.IGNORECASE | re.DOTALL)
-        if not coincidencia:
-            raise ValueError(
-                "El asunto original usa una fórmula no estándar en Sheets. "
-                "Por seguridad, edítalo directamente en la hoja."
-            )
-        url = coincidencia.group(1)
-        return '=HYPERLINK("' + url + '","' + asunto.replace('"', '""') + '")'
-    return _texto_sheets_seguro(asunto)
-
-
-def _editar_minuta_setf(registro, asunto, fecha, proyecto):
-    """Edita solo metadatos, conservando identificador, enlaces y folio formulado."""
-    exigir_sesion()
-    if _area_activa_validada() != "setf":
-        raise PermissionError("Solo SETF puede editar sus minutas.")
-    asunto, proyecto = str(asunto or "").strip(), str(proyecto or "").strip()
-    if not asunto or not proyecto:
-        raise ValueError("Indica un asunto y un proyecto para guardar los cambios.")
-    if _fecha_edicion_minuta_setf(fecha.strftime("%d/%m/%Y")) is None:
-        raise ValueError("La fecha indicada no es válida.")
-    if registro.get("tipo") == "Propia SETF" and registro.get("anio") is not None:
-        if int(fecha.year) != int(registro["anio"]):
-            raise ValueError("El año de esta minuta debe coincidir con el de su folio. "
-                             "El código institucional no se puede modificar.")
-    proyecto_hoja = "México-Querétaro" if proyecto == "Extensión de Suburbanos Mex-Qro" else proyecto
-    with _candado_minutas_instancia():
-        libro, hoja_maestra = _hoja_minutas_setf()
-        if _clave_vinculo_minuta_setf(registro) in _bajas_minutas_setf(libro):
-            raise ValueError("La minuta ya fue dada de baja. Recarga la página.")
-        hoja, fila = _minuta_registro_vigente_setf(registro, libro, hoja_maestra)
-        if registro["origen"] == "MINUTAS":
-            asunto_valor = _asunto_con_hipervinculo_minuta_setf(hoja, fila, asunto)
-            proyecto_valor = _texto_sheets_seguro(proyecto_hoja)
-            modo = "USER_ENTERED"
-        else:
-            asunto_valor = asunto
-            proyecto_valor = proyecto_hoja
-            modo = "RAW"
-        hoja.update(
-            range_name=f"B{fila}:D{fila}",
-            values=[[asunto_valor, fecha.strftime("%d/%m/%Y"), proyecto_valor]],
-            value_input_option=modo,
-        )
-        # Verificar antes de confirmar; no modificar A (clave) ni E (enlace).
-        actualizado = hoja.row_values(fila)
-        if len(actualizado) < 4 or str(actualizado[1]).strip() != asunto or \
-                str(actualizado[2]).strip() != fecha.strftime("%d/%m/%Y") or \
-                str(actualizado[3]).strip() != proyecto_valor:
-            raise RuntimeError("No se pudo verificar la edición en Sheets. Revisa la hoja antes de reintentar.")
-    _minutas_vista_compartida.clear()
-    return True
-
-
-def _dar_baja_minuta_setf(registro, motivo=""):
-    """Oculta el registro en la app sin destruir el folio, la fila o el PDF en Drive."""
-    exigir_sesion()
-    if _area_activa_validada() != "setf":
-        raise PermissionError("Solo SETF puede eliminar minutas de su consulta.")
-    if not es_administrador_documental_setf():
-        raise PermissionError("La eliminación de minutas está reservada a la administración documental de SETF.")
-    ident = _clave_vinculo_minuta_setf(registro)
-    with _candado_minutas_instancia():
-        libro, hoja_maestra = _hoja_minutas_setf()
-        # Una sola resolución de la pestaña de bajas y una lectura SOLO de IDs.
-        # No crear una pestaña nueva antes de verificar la fila original.
-        bajas = _hoja_bajas_minutas_setf(libro)
-        if bajas is not None and ident in _bajas_minutas_setf(libro, hoja=bajas):
-            raise ValueError("Esta minuta ya fue eliminada de la consulta. Recarga la página.")
-        _minuta_registro_vigente_setf(registro, libro, hoja_maestra)
-        if bajas is None:
-            bajas = _hoja_bajas_minutas_setf(libro, crear=True)
-        respuesta = bajas.append_row([
-            ident, str(registro.get("numero", "")), str(registro.get("asunto", "")),
-            str(motivo or "").strip(), identificador_sesion(),
-            datetime.now().astimezone().isoformat(timespec="seconds"),
-        ], value_input_option="RAW")
-        # Google Sheets values.append confirma la fila escrita en 'updates'.
-        # Evitar descargar otra vez TODA MINUTAS_BAJAS_APP si hay acuse.
-        detalles = respuesta.get("updates") if isinstance(respuesta, dict) else None
-        if isinstance(detalles, dict) and "updatedRows" in detalles:
-            if int(detalles["updatedRows"]) != 1:
-                raise RuntimeError("Google Sheets no confirmó exactamente una baja. Revisa MINUTAS_BAJAS_APP.")
-        elif ident not in _bajas_minutas_setf(libro, hoja=bajas):
-            # Compatibilidad con versiones/respuestas que omiten 'updates'.
-            raise RuntimeError("No se pudo confirmar la baja en Sheets. Verifica MINUTAS_BAJAS_APP.")
-    # Invalidar tras la escritura exitosa: otras sesiones no verán datos viejos.
     _minutas_vista_compartida.clear()
     return True
 
@@ -13162,6 +14161,39 @@ def _modulo_minutas_setf():
         .st-key-cabecera_documental {margin-bottom:-15px!important;}
         .setf-min-kpi-siguiente {transform:none!important;}
     }
+    /* V8: barra permanente + botones compactos por tarjeta. Sin cambios fuera de Minutas. */
+    .st-key-minutas_v8_barra_herramientas {
+        border:1px solid #d6e1e4!important;border-left:4px solid #bd9555!important;
+        border-radius:13px!important;background:linear-gradient(115deg,#fffdfa,#f4f8f9)!important;
+        padding:12px 16px!important;margin:10px 0 14px!important;
+        box-shadow:0 5px 16px rgba(23,52,71,.06)!important;
+    }
+    .min-v8-barra-titulo {font-size:15px;font-weight:850;color:#193c52;}
+    .min-v8-barra-ayuda {font-size:11px;color:#647987;margin-top:3px;}
+    [class*="st-key-min_v8_acciones_"] {border-top:1px solid #e0e7e9!important;
+        padding-top:9px!important;margin-top:8px!important;}
+    [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button {
+        border:1px solid #d3dfe3!important;background:#f7fafb!important;color:#27566d!important;
+        border-radius:9px!important;min-height:36px!important;font-size:12px!important;
+        font-weight:750!important;box-shadow:none!important;
+    }
+    [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button:hover {
+        background:#eaf1f4!important;border-color:#9db9c6!important;
+    }
+    [class*="st-key-min_v8_accion_eliminar_"] [data-testid="stPopover"] button {
+        border-color:#e7c7c2!important;color:#9a4941!important;background:#fff7f5!important;
+    }
+    [class*="st-key-min_v8_checkbox_fila_"] {background:#f4f8fa!important;
+        border:1px solid #d6e5ea!important;border-radius:8px!important;padding:4px 10px!important;
+        margin-bottom:6px!important;}
+    [class*="st-key-min_v8_checkbox_fila_"] label p {font-size:11px!important;font-weight:750!important;}
+    [class*="st-key-setf_minutas_item_"] {padding:12px 15px!important;margin:9px 0!important;}
+    [class*="st-key-setf_minutas_item_"] .setf-min-item-text strong {font-size:15px!important;}
+    [class*="st-key-setf_minutas_item_"] .setf-min-item-text p {font-size:12px!important;margin:4px 0!important;}
+    @media(max-width:800px) {
+        .st-key-minutas_v8_barra_herramientas {padding:10px!important;}
+        [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button {font-size:10px!important;padding:4px!important;}
+    }
     </style>""", unsafe_allow_html=True)
     # Archivo decorativo opcional. Si no está en assets, el encabezado conserva
     # el degradado institucional y la aplicación sigue funcionando.
@@ -13186,15 +14218,25 @@ def _modulo_minutas_setf():
         libro, hoja = _hoja_minutas_setf()
         # Una instantánea por ventana de caché (no por cada botón o filtro).
         actuales, externas_app, vinculos_manuales, bajas = _minutas_vista_compartida(id_libro)
-        # No modificar los diccionarios devueltos por el caché compartido.
-        total = [dict(registro) for registro in actuales + externas_app]
+        # Conservamos todas las filas del maestro para el cálculo del consecutivo.
+        # La baja solo afecta el listado visible de la aplicación.
+        total = [r for r in (actuales + externas_app)
+                 if _clave_vinculo_minuta_setf(r) not in bajas]
         for registro in total:
-            ident = _clave_vinculo_minuta_setf(registro)
-            if ident in vinculos_manuales:
-                registro["enlace"] = vinculos_manuales[ident]
-        visibles = [r for r in total if _clave_vinculo_minuta_setf(r) not in bajas]
+            enlace_manual = vinculos_manuales.get(_clave_vinculo_minuta_setf(registro))
+            if _clave_vinculo_minuta_setf(registro) in vinculos_manuales:
+                registro["enlace"] = enlace_manual
         codigo, fila_reservada, prox = _consecutivo_siguiente_setf(actuales, 2026)
     except Exception as error:
+        _respuesta = getattr(error, "response", None)
+        _codigo = getattr(_respuesta, "status_code", None)
+        if _codigo == 429 or "quota exceeded" in str(error).lower() or "rate limit exceeded" in str(error).lower():
+            st.warning("Google Sheets alcanzó temporalmente su límite de consultas (429). "
+                       "Espera un momento antes de actualizar; no vuelvas a confirmar "
+                       "una baja sin comprobar antes la pestaña MINUTAS_BAJAS_APP.")
+            st.info("Si la última eliminación se confirmó en Sheets, las minutas ya están dadas de baja. "
+                    "La falla puede haber ocurrido solamente al volver a cargar la pantalla.")
+            return
         st.error(f"No se pudo abrir el control de minutas de SETF: {error}")
         if isinstance(error, ValueError) and "minutas_spreadsheet_id" in str(error):
             st.info("Falta configurar el ID del libro Control Interno SETF ")
@@ -13204,13 +14246,11 @@ def _modulo_minutas_setf():
                     "Control Interno SETF y que exista la pestaña MINUTAS. "
                     "Los registros no se modificaron.")
         return
-    propias = [r for r in visibles if r["tipo"] == "Propia SETF" and r["registrada"]]
-    otras = [r for r in visibles if r["tipo"] == "Otra reunión" and r["registrada"]]
-    # La numeración conserva todos los folios usados, incluso los dados de baja.
-    historico_propias = [r for r in actuales if r["tipo"] == "Propia SETF" and r["registrada"]]
+    propias = [r for r in total if r["tipo"] == "Propia SETF" and r["registrada"]]
+    otras = [r for r in total if r["tipo"] == "Otra reunión" and r["registrada"]]
     k1,k2,k3,k4 = st.columns(4, gap="small")
     for columna,valor,etiqueta,clase in [
-        (k1, f"AIFA-ITEyPF-SETF-{max([58, *[r['consecutivo'] for r in historico_propias if r['anio'] == 2026]]):04d}-2026", "Última minuta propia · 2026", "ultima"),
+        (k1, f"AIFA-ITEyPF-SETF-{max([58, *[r['consecutivo'] for r in actuales if r['tipo'] == 'Propia SETF' and r['registrada'] and r['anio'] == 2026]]):04d}-2026", "Última minuta propia · 2026", "ultima"),
         (k2, codigo, "Siguiente consecutivo · 2026", "siguiente"),
         (k3, str(len(propias)), "Minutas propias registradas", "propias"),
         (k4, str(len(otras)), "Minutas de otras reuniones", "otras"),
@@ -13305,9 +14345,9 @@ def _modulo_minutas_setf():
         with c2:
             filtro_tipo = st.selectbox("Tipo de minuta", ["Todas", "Propias SETF", "Otras reuniones"], key="minutas_filtro_tipo")
         with c3:
-            proyectos = sorted({r["proyecto"] for r in visibles if r["proyecto"]})
+            proyectos = sorted({r["proyecto"] for r in total if r["proyecto"]})
             filtro_proyecto = st.selectbox("Proyecto", ["Todos", *proyectos], key="minutas_filtro_proyecto")
-    registros = [r for r in visibles if r["registrada"]]
+    registros = [r for r in total if r["registrada"]]
     if filtro_tipo == "Propias SETF":
         registros = [r for r in registros if r["tipo"] == "Propia SETF"]
     elif filtro_tipo == "Otras reuniones":
@@ -13320,29 +14360,84 @@ def _modulo_minutas_setf():
             (r["numero"],r["asunto"],r["fecha"],r["proyecto"])
         ).casefold()]
     registros.sort(key=lambda r: (str(r["fecha"]), r["numero"]), reverse=True)
-    # Hasta 100 tarjetas con formularios se construían en cada interacción.
-    # Paginamos sin alterar el diseño individual: el costo de los widgets no
-    # aumenta al acumular cientos de minutas o al dar de baja una antigua.
-    tamano_pagina = 18
-    filtros_actuales = (buscar.strip(), filtro_tipo, filtro_proyecto)
-    if st.session_state.get("minutas_filtro_vista_anterior") != filtros_actuales:
-        st.session_state["minutas_filtro_vista_anterior"] = filtros_actuales
-        st.session_state["minutas_pagina_actual"] = 0
-    total_paginas = max(1, (len(registros) + tamano_pagina - 1) // tamano_pagina)
-    pagina_actual = max(0, min(int(st.session_state.get("minutas_pagina_actual", 0)), total_paginas - 1))
-    st.session_state["minutas_pagina_actual"] = pagina_actual
-    inicio_pagina = pagina_actual * tamano_pagina
-    fin_pagina = min(inicio_pagina + tamano_pagina, len(registros))
     st.caption(f"{len(registros)} minuta(s) encontradas · Los folios preparados sin asunto no se consideran registros.")
-    if total_paginas > 1:
-        st.caption(f"Mostrando {inicio_pagina + 1}–{fin_pagina} · Página {pagina_actual + 1} de {total_paginas}.")
-    puede_eliminar_minutas = es_administrador_documental_setf()
-    for r in registros[inicio_pagina:fin_pagina]:
+    # V8 · Administración compacta: edición y vínculos en popovers, baja individual
+    # y selección múltiple visible. Los permisos y escrituras siguen siendo los de V7.2.
+    puede_dar_baja = puede_administrar_oficios_actual()
+    mostrados = registros[:100]
+
+    def _minuta_key_v8(registro):
+        identidad = _clave_vinculo_minuta_setf(registro)
+        return hashlib.sha256(identidad.encode("utf-8")).hexdigest()[:18]
+
+    if st.session_state.pop("minutas_lote_limpiar_v8", False):
+        for clave_sesion in list(st.session_state):
+            if clave_sesion.startswith("min_v8_sel_"):
+                st.session_state.pop(clave_sesion, None)
+        st.session_state.pop("minutas_modo_lote_v8", None)
+
+    with st.container(key="minutas_v8_barra_herramientas"):
+        barra_titulo, barra_modo = st.columns([3, 1.5], gap="medium", vertical_alignment="center")
+        with barra_titulo:
+            st.markdown('<div class="min-v8-barra-titulo">Administración de minutas</div>'
+                        '<div class="min-v8-barra-ayuda">Editar, vincular y dar de baja registros sin perder historial.</div>',
+                        unsafe_allow_html=True)
+        with barra_modo:
+            if puede_dar_baja:
+                modo_lote = st.checkbox("☑ Seleccionar varias", key="minutas_modo_lote_v8")
+            else:
+                modo_lote = False
+                st.caption("Bajas: solo administración documental SETF")
+
+        # Una selección se aplica exclusivamente al resultado filtrado actual,
+        # nunca a registros de otra página o de otro filtro oculto.
+        claves_visibles = {_minuta_key_v8(r): r for r in mostrados}
+        if not modo_lote:
+            for hash_visible in claves_visibles:
+                st.session_state.pop(f"min_v8_sel_{hash_visible}", None)
+        seleccionadas = [r for hash_visible, r in claves_visibles.items()
+                         if modo_lote and st.session_state.get(f"min_v8_sel_{hash_visible}", False)]
+        if modo_lote:
+            st.caption("Marca las casillas de las tarjetas que deseas retirar del listado. "
+                       "Puedes usar el buscador superior para reducir los resultados.")
+            if seleccionadas:
+                aviso, boton_baja = st.columns([3, 1.5], gap="small", vertical_alignment="center")
+                with aviso:
+                    st.markdown(f"**{len(seleccionadas)} minuta(s) seleccionada(s)**")
+                with boton_baja:
+                    with st.popover(f"🗑 Dar de baja {len(seleccionadas)}", use_container_width=True):
+                        st.markdown("**Confirmar baja múltiple**")
+                        st.caption("Se conservarán los folios, los registros originales y los archivos de Drive. "
+                                   "Las bajas quedarán registradas en MINUTAS_BAJAS_APP.")
+                        with st.form("min_v8_form_lote", clear_on_submit=False):
+                            palabra_lote = st.text_input("Escribe ELIMINAR", key="min_v8_palabra_lote")
+                            confirmar_lote = st.form_submit_button(
+                                "Confirmar baja de las seleccionadas", use_container_width=True)
+                        if confirmar_lote:
+                            if palabra_lote.strip().upper() != "ELIMINAR":
+                                st.error("Escribe ELIMINAR para confirmar la baja.")
+                            else:
+                                try:
+                                    cantidad = _dar_baja_minutas_lote_setf(seleccionadas)
+                                    st.session_state["minutas_confirmacion_setf"] = (
+                                        f"{cantidad} minuta(s) dadas de baja con historial conservado.")
+                                    st.session_state["minutas_lote_limpiar_v8"] = True
+                                    st.rerun()
+                                except Exception as error:
+                                    st.error(f"No se pudo completar la baja: {error}")
+            else:
+                st.caption("Sin selección. Marca una o varias minutas para habilitar la baja múltiple.")
+
+    for r in mostrados:
         titulo = html.escape(r["numero"] or "Sin clave")
         asunto = html.escape(r["asunto"] or "Sin asunto")
         proyecto = html.escape(r["proyecto"] or "Sin proyecto")
         fecha = html.escape(r["fecha"] or "Sin fecha")
+        hash_r = _minuta_key_v8(r)
         with st.container(key=f"setf_minutas_item_{r['origen']}_{r['fila']}"):
+            if modo_lote:
+                with st.container(key=f"min_v8_checkbox_fila_{hash_r}"):
+                    st.checkbox("Seleccionar esta minuta", key=f"min_v8_sel_{hash_r}")
             columna_datos, columna_accion = st.columns([4.5, 1.15], gap="medium", vertical_alignment="center")
             with columna_datos:
                 st.markdown(f'<div class="setf-min-item-text"><strong>{titulo}</strong>'
@@ -13354,150 +14449,89 @@ def _modulo_minutas_setf():
                 else:
                     st.button("Sin enlace", disabled=True, use_container_width=True,
                               key=f"sin_enlace_minuta_{r['origen']}_{r['fila']}")
-            # Edición y baja seguras del registro: no tocar folios ni archivos en Drive.
-            clave_item = f"{r['origen']}_{r['fila']}"
-            col_editar, col_eliminar = st.columns(2, gap="small")
-            with col_editar:
-                if st.button("✏️ Editar minuta", key=f"minutas_boton_editar_{clave_item}",
-                             use_container_width=True, type="secondary"):
-                    st.session_state[f"minutas_mostrar_edicion_{clave_item}"] = not st.session_state.get(
-                        f"minutas_mostrar_edicion_{clave_item}", False)
-                    st.session_state.pop(f"minutas_mostrar_baja_{clave_item}", None)
-                    st.rerun()
-            with col_eliminar:
-                if puede_eliminar_minutas:
-                    if st.button("🗑️ Eliminar minuta", key=f"minutas_boton_eliminar_{clave_item}",
-                                 use_container_width=True, type="secondary"):
-                        st.session_state[f"minutas_mostrar_baja_{clave_item}"] = not st.session_state.get(
-                            f"minutas_mostrar_baja_{clave_item}", False)
-                        st.session_state.pop(f"minutas_mostrar_edicion_{clave_item}", None)
-                        st.rerun()
-            if st.session_state.get(f"minutas_mostrar_edicion_{clave_item}", False):
-                st.markdown("**Editar información de la minuta**")
-                st.caption("La clave institucional y el tipo no cambian. El enlace se edita en el apartado inferior.")
-                fecha_actual = _fecha_edicion_minuta_setf(r["fecha"])
-                with st.form(key=f"minutas_form_editar_{clave_item}"):
-                    asunto_editar = st.text_area("Asunto de la reunión", value=r["asunto"],
-                                                key=f"minutas_asunto_editar_{clave_item}", height=90)
-                    c_fecha, c_proyecto = st.columns([1, 2], gap="small")
-                    with c_fecha:
-                        if fecha_actual is not None:
-                            fecha_editar = st.date_input("Fecha de la reunión", value=fecha_actual,
-                                                         format="DD/MM/YYYY", key=f"minutas_fecha_editar_{clave_item}")
-                        else:
-                            fecha_texto = st.text_input("Fecha (DD/MM/AAAA)", value=r["fecha"],
-                                                         key=f"minutas_fecha_texto_{clave_item}")
-                            fecha_editar = _fecha_edicion_minuta_setf(fecha_texto)
-                    with c_proyecto:
-                        opciones_edicion = ["Tren Maya", "AIFA-Pachuca", "Extensión de Suburbanos Mex-Qro", "Otro proyecto"]
-                        proyecto_previo = ("Extensión de Suburbanos Mex-Qro" if r["proyecto"] == "México-Querétaro"
-                                           else r["proyecto"])
-                        proyecto_opcion = (proyecto_previo if proyecto_previo in opciones_edicion[:-1]
-                                           else "Otro proyecto")
-                        proyecto_elegido = st.selectbox("Proyecto", opciones_edicion,
-                                                         index=opciones_edicion.index(proyecto_opcion),
-                                                         key=f"minutas_proyecto_editar_{clave_item}")
-                        if proyecto_elegido == "Otro proyecto":
-                            proyecto_editar = st.text_input("Nombre del proyecto", value=r["proyecto"],
-                                                             key=f"minutas_otro_editar_{clave_item}")
-                        else:
-                            proyecto_editar = proyecto_elegido
-                    guardar_edicion = st.form_submit_button("Guardar cambios de la minuta", type="primary",
-                                                            use_container_width=True)
-                if guardar_edicion:
-                    try:
-                        if fecha_editar is None:
-                            raise ValueError("La fecha debe tener el formato DD/MM/AAAA.")
-                        _editar_minuta_setf(r, asunto_editar, fecha_editar, proyecto_editar)
-                        st.session_state.pop(f"minutas_mostrar_edicion_{clave_item}", None)
-                        for key_sufijo in ("asunto_editar", "fecha_editar", "fecha_texto",
-                                           "proyecto_editar", "otro_editar"):
-                            st.session_state.pop(f"minutas_{key_sufijo}_{clave_item}", None)
-                        st.session_state["minutas_confirmacion_setf"] = "Minuta actualizada correctamente."
-                        st.rerun()
-                    except Exception as error:
-                        st.error(f"No se pudieron guardar los cambios: {error}")
-            if st.session_state.get(f"minutas_mostrar_baja_{clave_item}", False):
-                st.warning("Esta acción retirará la minuta de la consulta. Se conservarán la fila, "
-                           "el folio y los archivos de Google Drive; el consecutivo no se reutilizará.")
-                with st.form(key=f"minutas_form_baja_{clave_item}"):
-                    motivo_baja = st.text_input("Motivo de eliminación (opcional)",
-                                                key=f"minutas_motivo_baja_{clave_item}")
-                    confirmar_baja = st.checkbox("Confirmo que deseo retirar esta minuta de la consulta",
-                                                 key=f"minutas_confirmar_baja_{clave_item}")
-                    ejecutar_baja = st.form_submit_button("Confirmar eliminación de la minuta",
-                                                           use_container_width=True)
-                if ejecutar_baja:
-                    if not confirmar_baja:
-                        st.error("Marca la casilla de confirmación antes de eliminar la minuta.")
-                    else:
-                        try:
-                            _dar_baja_minuta_setf(r, motivo_baja)
-                            st.session_state.pop(f"minutas_mostrar_baja_{clave_item}", None)
-                            st.session_state["minutas_confirmacion_setf"] = (
-                                "Minuta retirada de la consulta. Se conservaron el folio y el documento en Drive."
-                            )
-                            st.rerun()
-                        except Exception as error:
-                            st.error(f"No se pudo eliminar la minuta: {error}")
-            with st.expander("🔗  Vincular o actualizar documento", expanded=False):
-                st.markdown(
-                    '<div class="setf-min-link-intro"><strong>Enlace directo a la minuta</strong>'
-                    '<span>Guarda aquí la dirección del PDF o documento de Drive. '
-                    'Al guardarla, podrás abrirlo desde el botón naranja de la tarjeta.</span></div>',
-                    unsafe_allow_html=True,
-                )
-                with st.form(key=f"vinculo_minuta_{r['origen']}_{r['fila']}", clear_on_submit=False):
-                    link_nuevo = st.text_input("URL del documento (HTTPS)",
-                                               value=r.get("enlace", ""),
-                                               key=f"url_minuta_{r['origen']}_{r['fila']}",
-                                               placeholder="https://drive.google.com/file/d/...")
-                    enviar_vinculo = st.form_submit_button("Guardar enlace de la minuta", use_container_width=True)
-                if r.get("enlace"):
-                    clave_quitar = f"quitar_vinculo_{r['origen']}_{r['fila']}"
-                    if st.button("Quitar enlace de esta minuta", key=clave_quitar,
-                                 use_container_width=True, type="secondary"):
-                        st.session_state[f"confirmar_{clave_quitar}"] = True
-                    if st.session_state.get(f"confirmar_{clave_quitar}", False):
-                        st.warning("Se quitará el enlace de la aplicación. La minuta y el archivo en Drive se conservarán.")
-                        col_si, col_no = st.columns(2)
-                        with col_si:
-                            if st.button("Confirmar eliminación del enlace", key=f"si_{clave_quitar}",
-                                         use_container_width=True):
-                                try:
-                                    _eliminar_vinculo_minuta_setf(r)
-                                    st.session_state.pop(f"confirmar_{clave_quitar}", None)
-                                    st.success("Enlace desvinculado correctamente.")
-                                    st.rerun()
-                                except Exception as error:
-                                    st.error(f"No se pudo desvincular: {error}")
-                        with col_no:
-                            if st.button("Cancelar", key=f"no_{clave_quitar}", use_container_width=True):
-                                st.session_state.pop(f"confirmar_{clave_quitar}", None)
+
+            # Las opciones no expanden la tarjeta, sino que se abren sobre ella.
+            with st.container(key=f"min_v8_acciones_{hash_r}"):
+                acciones = st.columns([1, 1, 1] if puede_dar_baja else [1, 1], gap="small")
+                with acciones[0]:
+                    with st.popover("✎ Editar", use_container_width=True):
+                        st.markdown("**Editar datos de la minuta**")
+                        st.caption(f"{r['numero']} · No se modifica la clave institucional.")
+                        with st.form(key=f"min_v8_editar_{hash_r}"):
+                            asunto_editado = st.text_area(
+                                "Asunto", value=r["asunto"], height=72,
+                                key=f"min_v8_asunto_{hash_r}")
+                            fecha_editada = st.text_input(
+                                "Fecha (DD/MM/AAAA)", value=r["fecha"],
+                                key=f"min_v8_fecha_{hash_r}")
+                            proyecto_editado = st.text_input(
+                                "Proyecto", value=r["proyecto"],
+                                key=f"min_v8_proyecto_{hash_r}")
+                            guardar_edicion = st.form_submit_button(
+                                "Guardar cambios", use_container_width=True)
+                        if guardar_edicion:
+                            try:
+                                _editar_datos_minuta_setf(r, asunto_editado, fecha_editada, proyecto_editado)
+                                st.session_state["minutas_confirmacion_setf"] = "Datos de la minuta actualizados."
                                 st.rerun()
-                if enviar_vinculo:
-                    try:
-                        _guardar_vinculo_minuta_setf(r, link_nuevo)
-                        st.success("Enlace guardado. La minuta se abrirá directamente desde su tarjeta.")
-                        st.rerun()
-                    except Exception as error:
-                        st.error(f"No se pudo guardar el enlace: {error}")
+                            except Exception as error:
+                                st.error(f"No se pudo guardar: {error}. Revisa Sheets antes de reintentar.")
+
+                with acciones[1]:
+                    with st.popover("🔗 Vincular", use_container_width=True):
+                        st.markdown("**Documento de la minuta**")
+                        st.caption("Guarda un enlace HTTPS al archivo en Drive; no se borra el documento.")
+                        with st.form(key=f"min_v8_link_{hash_r}"):
+                            link_nuevo = st.text_input(
+                                "URL del documento", value=r.get("enlace", ""),
+                                key=f"min_v8_url_{hash_r}",
+                                placeholder="https://drive.google.com/file/d/...")
+                            enviar_vinculo = st.form_submit_button("Guardar enlace", use_container_width=True)
+                        if enviar_vinculo:
+                            try:
+                                _guardar_vinculo_minuta_setf(r, link_nuevo)
+                                st.session_state["minutas_confirmacion_setf"] = "Enlace actualizado."
+                                st.rerun()
+                            except Exception as error:
+                                st.error(f"No se pudo guardar el enlace: {error}")
+                        if r.get("enlace"):
+                            if st.checkbox("Quitar enlace actual", key=f"min_v8_quitar_link_{hash_r}"):
+                                st.warning("Solo se quitará el vínculo en la aplicación; Drive conserva el archivo.")
+                                if st.button("Confirmar desvinculación", key=f"min_v8_confirmar_link_{hash_r}",
+                                             use_container_width=True):
+                                    try:
+                                        _eliminar_vinculo_minuta_setf(r)
+                                        st.session_state["minutas_confirmacion_setf"] = "Enlace desvinculado."
+                                        st.rerun()
+                                    except Exception as error:
+                                        st.error(f"No se pudo desvincular: {error}")
+
+                if puede_dar_baja:
+                    with acciones[2]:
+                        with st.container(key=f"min_v8_accion_eliminar_{hash_r}"):
+                            with st.popover("🗑 Eliminar", use_container_width=True):
+                                st.markdown("**Dar de baja esta minuta**")
+                                st.caption(f"{r['numero']} · {r['asunto'][:90]}")
+                                st.warning("Se ocultará del listado, pero la fila original y el archivo "
+                                           "de Drive se conservarán.")
+                                with st.form(key=f"min_v8_baja_unica_{hash_r}"):
+                                    palabra_unica = st.text_input("Escribe ELIMINAR", key=f"min_v8_baja_texto_{hash_r}")
+                                    confirmar_unica = st.form_submit_button("Confirmar baja", use_container_width=True)
+                                if confirmar_unica:
+                                    if palabra_unica.strip().upper() != "ELIMINAR":
+                                        st.error("Escribe ELIMINAR para confirmar.")
+                                    else:
+                                        try:
+                                            _dar_baja_minutas_lote_setf([r])
+                                            st.session_state["minutas_confirmacion_setf"] = (
+                                                f"Minuta {r['numero']} dada de baja con historial conservado.")
+                                            st.rerun()
+                                        except Exception as error:
+                                            st.error(f"No se pudo dar de baja: {error}")
     if not registros:
         st.info("No hay minutas que coincidan con los filtros seleccionados.")
-    elif total_paginas > 1:
-        previa, indicador, siguiente = st.columns([1, 2, 1], gap="small")
-        with previa:
-            if st.button("← Página anterior", key="minutas_pagina_anterior", type="secondary",
-                         use_container_width=True, disabled=pagina_actual == 0):
-                st.session_state["minutas_pagina_actual"] = pagina_actual - 1
-                st.rerun()
-        with indicador:
-            st.caption(f"Página {pagina_actual + 1} de {total_paginas} · {len(registros)} resultados")
-        with siguiente:
-            if st.button("Página siguiente →", key="minutas_pagina_siguiente", type="secondary",
-                         use_container_width=True, disabled=pagina_actual >= total_paginas - 1):
-                st.session_state["minutas_pagina_actual"] = pagina_actual + 1
-                st.rerun()
+    elif len(registros) > 100:
+        st.caption("Se muestran las primeras 100 minutas. Utiliza los filtros para encontrar otras.")
 
 
 def _modulo_minutas_diseno_pendiente():
@@ -13532,6 +14566,19 @@ _REUNIONES_HIST_TITULO = "REUNIONES_APP_HISTORIAL"
 _REUNIONES_HIST_CABECERAS = [
     "ID", "Fila origen", "Acción", "Usuario", "Fecha y hora", "Antes (JSON)", "Después (JSON)",
 ]
+# Registro adicional de minutas por reunión; no modifica las siete columnas
+# de REUNIONES_APP ni las pestañas históricas MINUTAS y Reuniones.
+_REUNIONES_MINUTAS_TITULO = "REUNIONES_APP_MINUTAS"
+_REUNIONES_MINUTAS_CABECERAS = [
+    "ID reunión", "Estado minuta", "Enlace minuta", "Motivo o compromiso",
+    "Fecha compromiso", "Observaciones", "Registrado por", "Registrado el",
+    "Modificado por", "Modificado el",
+]
+_REUNIONES_MINUTAS_ESTADOS = ("Sin registrar", "Entregada", "Pendiente de entrega", "No entregada")
+_REUNIONES_MINUTAS_VACIA = {
+    "estado": "Sin registrar", "enlace": "", "motivo": "", "fecha_compromiso": "",
+    "observaciones": "", "raw": None,
+}
 _REUNIONES_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _REUNIONES_MESES = (
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -13703,6 +14750,26 @@ def _reuniones_leer(libro, ws):
                                     "estado": valores[2], "id": valores[3],
                                     "creado_por": valores[4], "creado_el": valores[5],
                                     "cierre_automatico": valores[8].strip().upper() == "SI"}
+    # Una sola lectura adicional para todo el módulo y la campana, no una
+    # solicitud por cada tarjeta del calendario.
+    hoja_minutas = _reuniones_hoja_auxiliar(
+        libro, _REUNIONES_MINUTAS_TITULO, _REUNIONES_MINUTAS_CABECERAS,
+    )
+    minutas_por_id = {}
+    if hoja_minutas is not None:
+        for indice_minuta, fila_minuta in enumerate(hoja_minutas.get_all_values()[1:], start=2):
+            datos_minuta = (list(fila_minuta) + [""] * 10)[:10]
+            id_reunion = datos_minuta[0].strip()
+            if not id_reunion:
+                continue
+            if id_reunion in minutas_por_id:
+                raise ValueError("Existen seguimientos de minuta duplicados para la misma reunión. Revisa REUNIONES_APP_MINUTAS.")
+            minutas_por_id[id_reunion] = {
+                "estado": datos_minuta[1] if datos_minuta[1] in _REUNIONES_MINUTAS_ESTADOS else "Sin registrar",
+                "enlace": datos_minuta[2], "motivo": datos_minuta[3],
+                "fecha_compromiso": datos_minuta[4], "observaciones": datos_minuta[5],
+                "raw": datos_minuta, "fila_seguimiento": indice_minuta,
+            }
     colores = {}  # La pestaña nueva no depende del coloreado de la histórica.
     hoy = _reuniones_ahora().date()
     salida = []
@@ -13726,6 +14793,8 @@ def _reuniones_leer(libro, ws):
             "antecedente": valores[6], "estado": estado,
             "id": meta["id"] if meta else "", "meta": meta,
             "cierre_automatico": bool(meta and meta["cierre_automatico"]),
+            "minuta": dict(minutas_por_id.get(meta["id"], _REUNIONES_MINUTAS_VACIA))
+                      if meta else dict(_REUNIONES_MINUTAS_VACIA),
         })
     return salida
 
@@ -13828,6 +14897,332 @@ def _reuniones_registrar_historial(libro, id_registro, fila, accion, antes, desp
         json.dumps(despues, ensure_ascii=False),
     ], value_input_option="RAW")
     _reuniones_historial_compartido.clear()
+
+
+
+
+def _reuniones_validar_minuta(estado, enlace, motivo, fecha_compromiso, observaciones):
+    """Normaliza el seguimiento sin obligar a crear una minuta inexistente."""
+    estado = str(estado or "").strip()
+    enlace = str(enlace or "").strip()
+    motivo = str(motivo or "").strip()
+    fecha_compromiso = str(fecha_compromiso or "").strip()
+    observaciones = str(observaciones or "").strip()
+    if estado not in _REUNIONES_MINUTAS_ESTADOS or estado == "Sin registrar":
+        raise ValueError("Selecciona si la minuta se entregó, está pendiente o no se entregó.")
+    if any(len(campo) > 1500 for campo in (motivo, observaciones)):
+        raise ValueError("El motivo o las observaciones superan el límite de 1500 caracteres.")
+    enlace = _url_minuta_segura(enlace)
+    if fecha_compromiso:
+        fecha = _reuniones_fecha(fecha_compromiso)
+        if fecha is None:
+            raise ValueError("La fecha compromiso debe tener formato DD/MM/AAAA.")
+        fecha_compromiso = fecha.strftime("%d/%m/%Y")
+    if estado == "Entregada":
+        if not enlace and not observaciones:
+            raise ValueError("Indica el enlace de la minuta o dónde quedó resguardada en observaciones.")
+        motivo = ""
+        fecha_compromiso = ""
+    elif estado == "Pendiente de entrega":
+        if not motivo:
+            raise ValueError("Indica quién quedó de entregar la minuta o el compromiso pendiente.")
+        enlace = ""
+    elif estado == "No entregada":
+        if not motivo:
+            raise ValueError("Es obligatorio registrar por qué no se entregó la minuta.")
+        enlace = ""
+        fecha_compromiso = ""
+    return {
+        "estado": estado, "enlace": enlace, "motivo": motivo,
+        "fecha_compromiso": fecha_compromiso, "observaciones": observaciones,
+    }
+
+
+def _reuniones_guardar_seguimiento_minuta(original, estado, enlace, motivo,
+                                         fecha_compromiso, observaciones):
+    """Guarda y audita la minuta, sin escribir en REUNIONES_APP A:G.
+
+    Los expedientes nuevos ya poseen ID. Los antiguos reciben un ID estable
+    al realizar su primer seguimiento para que la relación sobreviva a ediciones.
+    """
+    _exigir_reuniones_setf()
+    if original.get("estado") == "Cancelada":
+        raise ValueError("Esta reunión está cancelada. No requiere seguimiento de minuta.")
+    datos = _reuniones_validar_minuta(estado, enlace, motivo, fecha_compromiso, observaciones)
+    with _candado_minutas_instancia():
+        libro, ws = _reuniones_hoja()
+        fila = int(original["fila"])
+        actuales = ws.get(f"A{fila}:G{fila}", value_render_option="FORMATTED_VALUE")
+        valores = (list(actuales[0]) + [""] * 7)[:7] if actuales else [""] * 7
+        if valores != original["datos"] or _reuniones_huella(valores) != original["huella"]:
+            raise ValueError("La reunión cambió desde que abriste el seguimiento. Actualiza e inténtalo de nuevo.")
+        meta = original.get("meta")
+        if meta and meta.get("meta_fila"):
+            ws_meta = _reuniones_hoja_auxiliar(
+                libro, _REUNIONES_META_TITULO, _REUNIONES_META_CABECERAS)
+            actual_meta = ws_meta.get(f"A{int(meta['meta_fila'])}:I{int(meta['meta_fila'])}")
+            actual_meta = (list(actual_meta[0]) + [""] * 9)[:9] if actual_meta else [""] * 9
+            if (actual_meta[0] != str(fila) or actual_meta[1] != original["huella"]
+                    or actual_meta[2] != original["estado"]
+                    or actual_meta[3] != (original.get("id") or "")):
+                raise ValueError("El estado de la reunión cambió. Actualiza la página antes de guardar.")
+        reunion_id = original.get("id") or secrets.token_hex(12)
+        hoja_seguimiento = _reuniones_hoja_auxiliar(
+            libro, _REUNIONES_MINUTAS_TITULO, _REUNIONES_MINUTAS_CABECERAS, crear=True)
+        filas = hoja_seguimiento.get_all_values()
+        coincidencias = [(indice, (list(f) + [""] * 10)[:10])
+                         for indice, f in enumerate(filas[1:], start=2)
+                         if f and str(f[0]).strip() == reunion_id]
+        if len(coincidencias) > 1:
+            raise ValueError("La minuta está duplicada en el registro auxiliar. No se sobreescribió ningún dato.")
+        anterior = original.get("minuta") or _REUNIONES_MINUTAS_VACIA
+        if coincidencias:
+            indice, previa = coincidencias[0]
+            if previa != anterior.get("raw"):
+                raise ValueError("Otra persona actualizó esta minuta. Actualiza la página antes de guardar.")
+            creado_por, creado_el = previa[6], previa[7]
+        else:
+            if anterior.get("raw") is not None:
+                raise ValueError("La minuta cambió desde que abriste el formulario.")
+            indice, previa = None, None
+            creado_por, creado_el = identificador_sesion(), _reuniones_ahora().isoformat(timespec="seconds")
+        nuevo_sustantivo = [datos[k] for k in ("estado", "enlace", "motivo", "fecha_compromiso", "observaciones")]
+        if previa and previa[1:6] == nuevo_sustantivo:
+            return False
+        # Registrar identidad antes del seguimiento en reuniones heredadas.
+        if not original.get("id"):
+            try:
+                _reuniones_guardar_metadata(
+                    libro, fila, original["huella"], original["estado"], reunion_id,
+                    meta, cierre_automatico=bool(original.get("cierre_automatico")))
+            except Exception as exc:
+                raise RuntimeError("No se pudo vincular esta reunión con una identidad única. "
+                                   "No se guardó su seguimiento de minuta.") from exc
+        momento = _reuniones_ahora().isoformat(timespec="seconds")
+        nuevos = [reunion_id, *(_texto_sheets_seguro(x) for x in nuevo_sustantivo),
+                  creado_por, creado_el, identificador_sesion(), momento]
+        try:
+            if indice is not None:
+                hoja_seguimiento.update(range_name=f"A{indice}:J{indice}", values=[nuevos],
+                                        value_input_option="RAW")
+            else:
+                hoja_seguimiento.append_row(nuevos, value_input_option="RAW")
+        except Exception as exc:
+            raise RuntimeError("No se pudo confirmar el seguimiento en Google Sheets. "
+                               "Consulta la hoja REUNIONES_APP_MINUTAS antes de reintentar, "
+                               "pues la escritura pudo haberse aplicado.") from exc
+        # Conservar historial de cambios independiente de la minuta maestra.
+        try:
+            _reuniones_registrar_historial(
+                libro, reunion_id, fila, "Seguimiento de minuta",
+                {"datos": original["datos"], "minuta": {
+                    k: anterior.get(k, "") for k in ("estado", "enlace", "motivo", "fecha_compromiso", "observaciones")}},
+                {"datos": valores, "minuta": datos},
+            )
+        except Exception as exc:
+            _reuniones_avisos_cacheadas.clear()
+            _setf_notificaciones_por_usuario.clear()
+            raise RuntimeError("La minuta SÍ quedó registrada, pero falló la bitácora. "
+                               "No dupliques el registro: revisa su estado antes de intentarlo otra vez.") from exc
+    _reuniones_avisos_cacheadas.clear()
+    _setf_notificaciones_por_usuario.clear()
+    return True
+
+
+def _reuniones_etiqueta_minuta(reunion):
+    if reunion.get("estado") == "Cancelada":
+        return "No aplica (cancelada)"
+    return (reunion.get("minuta") or {}).get("estado", "Sin registrar")
+
+
+
+def _reuniones_resumen_estado_dia(eventos):
+    """Resume visualmente el tipo de ocupación del día para el calendario."""
+    if not eventos:
+        return "libre"
+    estados = {str((evento or {}).get("estado") or "").strip() for evento in eventos}
+    if "Programada" in estados:
+        return "programada"
+    if "Por confirmar" in estados:
+        return "pendiente"
+    if estados == {"Realizada"}:
+        return "realizada"
+    if estados == {"Cancelada"}:
+        return "cancelada"
+    if "Realizada" in estados:
+        return "realizada"
+    return "ocupado"
+
+
+
+def _reuniones_contar_estados_semana(por_fecha, semana):
+    """Cuenta las reuniones por estado, sin mezclar Canceladas con otros estados."""
+    estados = ("Programada", "Realizada", "Cancelada", "Por confirmar", "Sin clasificar")
+    cantidades = dict.fromkeys(estados, 0)
+    for dia in semana:
+        for reunion in por_fecha.get(dia, ()):
+            estado = str(reunion.get("estado") or "Por confirmar").strip()
+            if estado in cantidades:
+                cantidades[estado] += 1
+            else:
+                cantidades["Sin clasificar"] += 1
+    return cantidades
+
+
+def _reuniones_resumen_estados_html(cantidades):
+    """Chips con las cantidades reales por estado, solo cuando son mayores a cero."""
+    estilos = (
+        ("Realizada", "realizada", "realizada", "realizadas"),
+        ("Programada", "programada", "programada", "programadas"),
+        ("Cancelada", "cancelada", "cancelada", "canceladas"),
+        ("Por confirmar", "pendiente", "por confirmar", "por confirmar"),
+        ("Sin clasificar", "ninguno", "sin clasificar", "sin clasificar"),
+    )
+    chips = []
+    for estado, clase, singular, plural in estilos:
+        cantidad = cantidades.get(estado, 0)
+        if cantidad:
+            etiqueta = singular if cantidad == 1 else plural
+            chips.append(f'<span class="reun-sem-estado-chip {clase}"><b>{cantidad}</b> {etiqueta}</span>')
+    if not chips:
+        chips.append('<span class="reun-sem-estado-chip ninguno">Sin reuniones registradas</span>')
+    return "".join(chips)
+
+
+def _reuniones_agenda_semanal(reuniones, inicio):
+    """Calendario semanal visual: cada reunión vive en el día de su celebración.
+
+    Reutiliza los registros ya leídos; los popovers consultan esa misma instantánea
+    y conservan la agenda de detalle debajo. No escribe en Sheets.
+    """
+    from datetime import timedelta
+    hoy = _reuniones_ahora().date()
+    semana = [inicio + timedelta(days=i) for i in range(7)]
+    fin_semana = inicio + timedelta(days=6)
+    por_fecha = {}
+    for reunion in reuniones:
+        por_fecha.setdefault(reunion["fecha"], []).append(reunion)
+    for eventos in por_fecha.values():
+        eventos.sort(key=lambda r: (r["hora"] or datetime.min.time(), r["fila"]))
+
+    total = sum(len(por_fecha.get(dia, ())) for dia in semana)
+    conteo_estados = _reuniones_contar_estados_semana(por_fecha, semana)
+    estados_html = _reuniones_resumen_estados_html(conteo_estados)
+    estados_texto = " · ".join(
+        f"{n} {singular if n == 1 else plural}"
+        for estado, singular, plural in (
+            ("Realizada", "realizada", "realizadas"),
+            ("Programada", "programada", "programadas"),
+            ("Cancelada", "cancelada", "canceladas"),
+            ("Por confirmar", "por confirmar", "por confirmar"),
+            ("Sin clasificar", "sin clasificar", "sin clasificar"),
+        )
+        if (n := conteo_estados[estado])
+    ) or "Sin reuniones registradas"
+    semana_iso = inicio.isocalendar().week
+    if inicio <= hoy <= fin_semana:
+        contexto = "Semana actual"
+    elif fin_semana < hoy:
+        contexto = "Semana anterior"
+    else:
+        contexto = "Semana próxima"
+    meses_visibles = sorted({inicio.month, fin_semana.month})
+    meses_texto = " / ".join(_REUNIONES_MESES[m - 1].capitalize() for m in meses_visibles)
+    st.markdown(
+        '<div class="reun-sem-banner">'
+        f'<div><span class="reun-sem-banner-chip">SEMANA {semana_iso:02d}</span>'
+        f'<strong>{contexto}</strong>'
+        f'<small>{inicio:%d/%m/%Y} al {fin_semana:%d/%m/%Y} · {html.escape(meses_texto)} {fin_semana.year}</small></div>'
+        f'<div class="reun-sem-banner-resumen"><span class="reun-sem-total"><b>{total}</b> '
+        f'{"reunión" if total == 1 else "reuniones"}</span>{estados_html}</div>'
+        '</div>', unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="reun-sem-resumen">'
+        '<span class="reun-sem-resumen-principal">'
+        f'<b>{total}</b> {"reunión" if total == 1 else "reuniones"} esta semana</span>'
+        f'<span class="reun-sem-desglose">{estados_texto}</span>'
+        '</div>', unsafe_allow_html=True,
+    )
+
+    columnas = st.columns(7, gap="small")
+    for columna, dia in zip(columnas, semana):
+        eventos = por_fecha.get(dia, [])
+        resumen_estado = _reuniones_resumen_estado_dia(eventos)
+        clase_dia = "hoy" if dia == hoy else "ocupado" if eventos else "libre"
+        with columna:
+            with st.container(key=f"reun_sem_dia_{dia:%Y%m%d}_{clase_dia}_{resumen_estado}"):
+                etiqueta_dia = _REUNIONES_DIAS[dia.weekday()][:3].upper()
+                cantidad = f'{len(eventos)} {"junta" if len(eventos) == 1 else "juntas"}'
+                chip = '<span class="reun-sem-chip-ocupado">Con reunión</span>' if eventos else '<span class="reun-sem-chip-libre">Disponible</span>'
+                st.markdown(
+                    f'<div class="reun-sem-cabecera {resumen_estado}">'
+                    f'<span class="reun-sem-dia-nombre">{html.escape(etiqueta_dia)}</span>'
+                    f'<strong>{dia.day:02d}</strong>'
+                    f'<span class="reun-sem-dia-cantidad">{cantidad}</span>'
+                    f'{chip}'
+                    '</div>', unsafe_allow_html=True,
+                )
+                if not eventos:
+                    st.markdown(
+                        '<div class="reun-sem-vacio">'
+                        '<span aria-hidden="true">—</span>'
+                        '<small>Sin reuniones</small></div>', unsafe_allow_html=True,
+                    )
+                for reunion in eventos:
+                    hora = reunion["hora"].strftime("%H:%M") if reunion["hora"] else "S/H"
+                    asunto = html.escape(str(reunion.get("asunto") or "Reunión sin asunto"))
+                    lugar = html.escape(str(reunion.get("ubicacion") or "Lugar por definir"))
+                    responsable = html.escape(str(reunion.get("responsable") or "Sin asignar"))
+                    estado = str(reunion.get("estado") or "Por confirmar")
+                    estado_css = {"Programada":"programada", "Realizada":"realizada",
+                                  "Cancelada":"cancelada", "Por confirmar":"pendiente"}.get(estado, "pendiente")
+                    minuta = _reuniones_etiqueta_minuta(reunion)
+                    css_minuta = {"Entregada":"entregada", "Pendiente de entrega":"esperando",
+                                  "No entregada":"faltante"}.get(minuta, "sin")
+                    with st.container(key=f"reun_sem_evento_{reunion['fila']}_{estado_css}"):
+                        st.markdown(
+                            f'<div class="reun-sem-evento-visual {estado_css}">'
+                            '<div class="reun-sem-evento-superior">'
+                            f'<span class="reun-sem-evento-hora">◷ {html.escape(hora)}</span>'
+                            f'<span class="reun-sem-estado">{html.escape(estado)}</span></div>'
+                            f'<strong class="reun-sem-asunto">{asunto}</strong>'
+                            f'<span class="reun-sem-detalle">⌖ {lugar}</span>'
+                            f'<span class="reun-sem-detalle">♙ {responsable}</span>'
+                            f'<span class="reun-sem-minuta {css_minuta}">Minuta: {html.escape(minuta)}</span>'
+                            '</div>', unsafe_allow_html=True,
+                        )
+                        with st.popover("Ver detalles", use_container_width=True):
+                            _reuniones_ficha_calendario(reunion)
+
+    visibles = [(dia, por_fecha.get(dia, [])) for dia in semana if por_fecha.get(dia)]
+    if not visibles:
+        st.info("No hay reuniones registradas para esta semana. Puedes avanzar de semana o programar una nueva.")
+        return
+    st.markdown('<div class="reun-semana-subtitulo">DETALLE DE LA SEMANA · SEGUIMIENTO DOCUMENTAL</div>',
+                unsafe_allow_html=True)
+    for dia, eventos in visibles:
+        st.markdown(f'<div class="reun-semana-fecha">{_REUNIONES_DIAS[dia.weekday()].capitalize()} '
+                    f'· {dia.strftime("%d/%m/%Y")}</div>', unsafe_allow_html=True)
+        for reunion in eventos:
+            hora = reunion["hora"].strftime("%H:%M") if reunion["hora"] else "S/H"
+            minuta = _reuniones_etiqueta_minuta(reunion)
+            css_minuta = {"Entregada":"entregada", "Pendiente de entrega":"esperando",
+                          "No entregada":"faltante"}.get(minuta, "sin")
+            with st.container(key=f"reun_semana_tarjeta_{reunion['fila']}"):
+                st.markdown(
+                    '<div class="reun-semana-evento">'
+                    f'<div class="reun-semana-evento-hora">{html.escape(hora)}</div>'
+                    '<div class="reun-semana-evento-detalle">'
+                    f'<strong>{html.escape(str(reunion["asunto"] or "Reunión sin asunto"))}</strong>'
+                    f'<small>{html.escape(str(reunion["ubicacion"] or "Ubicación por definir"))} · '
+                    f'{html.escape(str(reunion["responsable"] or "Sin asignar"))}</small>'
+                    '</div>'
+                    f'<span class="reun-minuta-chip {css_minuta}">Minuta: {html.escape(minuta)}</span>'
+                    '</div>', unsafe_allow_html=True,
+                )
+                with st.expander("Detalles y antecedente", expanded=False):
+                    _reuniones_ficha_calendario(reunion)
 
 
 def _reuniones_guardar_nueva(fecha, hora, asunto, ubicacion, responsable, antecedente, estado,
@@ -14093,6 +15488,8 @@ def _reuniones_historial_sin_cache(libro, limite=40):
                     modificados.append("Estado")
                 if antes.get("cierre_automatico") != despues.get("cierre_automatico"):
                     modificados.append("Cierre automático")
+                if antes.get("minuta") != despues.get("minuta"):
+                    modificados.append("Seguimiento de minuta")
                 cambios = ", ".join(modificados) or "Actualización"
         except (ValueError, TypeError, KeyError, IndexError):
             asunto, cambios = "", "Sin detalle"
@@ -14147,18 +15544,46 @@ def _reuniones_ficha_calendario(reunion):
     st.markdown(f"**Responsable:** {html.escape(str(reunion.get('responsable') or 'Sin asignar'))}")
     antecedente = str(reunion.get("antecedente") or "Sin antecedente")
     st.markdown(f"**Antecedente:** {html.escape(antecedente)}")
+    seguimiento = reunion.get("minuta") or _REUNIONES_MINUTAS_VACIA
+    st.markdown(f"**Minuta:** {html.escape(_reuniones_etiqueta_minuta(reunion))}")
+    if seguimiento.get("motivo"):
+        st.markdown(f"**Motivo / compromiso:** {html.escape(seguimiento['motivo'])}")
+    if seguimiento.get("fecha_compromiso"):
+        st.caption(f"Entrega comprometida: {html.escape(seguimiento['fecha_compromiso'])}")
+    if seguimiento.get("observaciones"):
+        st.markdown(f"**Observaciones:** {html.escape(seguimiento['observaciones'])}")
+    if seguimiento.get("enlace"):
+        st.link_button("Abrir minuta ↗", seguimiento["enlace"], use_container_width=True)
     if antecedente.lower().startswith("https://"):
         st.link_button("Abrir antecedente ↗", antecedente, use_container_width=True)
     st.caption("Para modificarla, utiliza la pestaña Editar reuniones.")
 
 
+
 def _reuniones_calendario_interactivo(reuniones, anio, mes):
-    """Calendario compacto: hasta 3 juntas por día, con agenda completa sin recargar Sheets."""
+    """Vista mensual compacta: una síntesis por fecha y todas las juntas en un popover.
+
+    No elimina eventos ni escribe datos. La vista semanal conserva sus tarjetas completas.
+    Los días adyacentes pertenecientes a otro mes no repiten reuniones: se consultan
+    al cambiar al mes correspondiente.
+    """
     import calendar
-    meses = calendar.Calendar(firstweekday=0).monthdatescalendar(anio, mes)
+    semanas = calendar.Calendar(firstweekday=0).monthdatescalendar(anio, mes)
     por_fecha = {}
     for reunion in reuniones:
         por_fecha.setdefault(reunion["fecha"], []).append(reunion)
+    for eventos in por_fecha.values():
+        eventos.sort(key=lambda r: (r["hora"] or datetime.min.time(), r.get("fila", 0)))
+
+    eventos_del_mes = [r for r in reuniones if r["fecha"].year == anio and r["fecha"].month == mes]
+    dias_ocupados = len({r["fecha"] for r in eventos_del_mes})
+    st.markdown(
+        '<div class="reun-mes-resumen">'
+        f'<span><b>{len(eventos_del_mes)}</b> '
+        f'{"reunión" if len(eventos_del_mes) == 1 else "reuniones"} en el mes</span>'
+        f'<span>{dias_ocupados} {"día" if dias_ocupados == 1 else "días"} con actividad · Selecciona una fecha ocupada para ver sus juntas</span>'
+        '</div>', unsafe_allow_html=True,
+    )
 
     encabezados = st.columns(7, gap="small")
     for columna, rotulo in zip(encabezados, ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")):
@@ -14169,46 +15594,63 @@ def _reuniones_calendario_interactivo(reuniones, anio, mes):
             )
 
     hoy = _reuniones_ahora().date()
-    for semana in meses:
+    for semana in semanas:
         columnas = st.columns(7, gap="small")
         for columna, dia in zip(columnas, semana):
-            clase = "fuera" if dia.month != mes else "actual" if dia == hoy else "normal"
+            es_otro_mes = (dia.month != mes or dia.year != anio)
+            eventos = [] if es_otro_mes else por_fecha.get(dia, [])
+            clase = "fuera" if es_otro_mes else "actual" if dia == hoy else "normal"
+            ocupacion = "ocupado" if eventos else "libre"
+            resumen_estado = _reuniones_resumen_estado_dia(eventos)
             with columna:
-                with st.container(key=f"reun_dia_{dia:%Y%m%d}_{clase}"):
+                with st.container(key=f"reun_dia_{dia:%Y%m%d}_{clase}_{ocupacion}_{resumen_estado}"):
+                    conteo_html = (
+                        f'<span class="reun-cal-conteo">{len(eventos)} '
+                        f'{"junta" if len(eventos) == 1 else "juntas"}</span>'
+                        if eventos else ""
+                    )
                     st.markdown(
-                        f'<div class="reun-cal-numero notranslate" translate="no" lang="es-MX">{dia.day}</div>',
+                        '<div class="reun-cal-cabecera-dia">'
+                        f'<span class="reun-cal-numero notranslate" translate="no" lang="es-MX">{dia.day}</span>'
+                        f'{conteo_html}</div>', unsafe_allow_html=True,
+                    )
+                    if not eventos:
+                        st.markdown('<div class="reun-cal-libre reun-cal-libre-compacto">·</div>',
+                                    unsafe_allow_html=True)
+                        continue
+                    # Un solo asunto breve dentro de la casilla; nunca apilar tarjetas.
+                    primer_evento = eventos[0]
+                    hora = primer_evento["hora"].strftime("%H:%M") if primer_evento["hora"] else "S/H"
+                    titulo = str(primer_evento.get("asunto") or "Reunión sin asunto")
+                    asunto = html.escape(titulo)
+                    estado = str(primer_evento.get("estado") or "Por confirmar")
+                    estado_css = {"Programada": "programada", "Realizada": "realizada",
+                                  "Cancelada": "cancelada", "Por confirmar": "pendiente"}.get(estado, "pendiente")
+                    st.markdown(
+                        '<div class="reun-mes-primera" '
+                        f'title="{html.escape(hora + " · " + titulo, quote=True)}">'
+                        f'<span class="reun-mes-punto {estado_css}" aria-hidden="true"></span>'
+                        f'<span>{html.escape(hora)} · {asunto}</span></div>',
                         unsafe_allow_html=True,
                     )
-                    eventos = sorted(
-                        por_fecha.get(dia, []),
-                        key=lambda r: (r["hora"] or datetime.min.time(), r.get("fila", 0)),
-                    )
-                    # No permitir que cuatro o más juntas estiren toda la semana.
-                    for reunion in eventos[:3]:
-                        estado = {"Programada": "programada", "Realizada": "realizada",
-                                  "Cancelada": "cancelada", "Por confirmar": "pendiente"}.get(
-                                      reunion["estado"], "pendiente")
-                        hora = reunion["hora"].strftime("%H:%M") if reunion["hora"] else "S/H"
-                        titulo = str(reunion["asunto"] or "Reunión sin asunto")
-                        etiqueta = f"{hora} · {titulo[:26]}{'…' if len(titulo) > 26 else ''}"
-                        with st.container(key=f"reun_evento_{estado}_{reunion['fila']}"):
-                            with st.popover(etiqueta, use_container_width=True):
-                                _reuniones_ficha_calendario(reunion)
-
-                    if len(eventos) > 3:
-                        adicionales = len(eventos) - 3
-                        # Popover nativo: abre en el navegador sin forzar un rerun
-                        # ni una nueva lectura de Google Sheets.
-                        with st.container(key=f"reun_eventos_mas_{dia:%Y%m%d}"):
-                            with st.popover(f"+{adicionales} {'reuniones' if adicionales != 1 else 'reunión'} más",
-                                            use_container_width=True):
-                                st.markdown(f"### Agenda del día · {dia:%d/%m/%Y}")
-                                st.caption(f"{len(eventos)} reuniones ordenadas por hora")
-                                for reunion in eventos:
-                                    hora = reunion["hora"].strftime("%H:%M") if reunion["hora"] else "S/H"
-                                    titulo = str(reunion["asunto"] or "Reunión sin asunto")
-                                    with st.expander(f"{hora} · {titulo}", expanded=False):
+                    # La ficha desplegable permite consultar las N reuniones completas.
+                    etiqueta_boton = ("Ver reunión" if len(eventos) == 1 else f"Ver {len(eventos)} juntas")
+                    with st.container(key=f"reun_mes_lista_{dia:%Y%m%d}"):
+                        with st.popover(etiqueta_boton, use_container_width=True):
+                            st.markdown(f"**Agenda del día · {dia:%d/%m/%Y}**")
+                            st.caption(f"{len(eventos)} "
+                                       f'{"reunión" if len(eventos) == 1 else "reuniones"} '
+                                       "ordenadas por hora")
+                            for reunion in eventos:
+                                if len(eventos) == 1:
+                                    _reuniones_ficha_calendario(reunion)
+                                else:
+                                    h = reunion["hora"].strftime("%H:%M") if reunion["hora"] else "S/H"
+                                    asunto_completo = str(reunion.get("asunto") or "Reunión sin asunto")
+                                    # El título del expander es texto, no HTML.
+                                    with st.expander(f"{h} · {asunto_completo}", expanded=False):
                                         _reuniones_ficha_calendario(reunion)
+
 
 def _responsables_reuniones_setf():
     """Integrantes SETF configurados en Secrets, incluidas cuentas de dos áreas."""
@@ -14251,6 +15693,44 @@ def _responsables_reuniones_setf():
         if etiqueta.casefold() not in [x.casefold() for x in salida]:
             salida.append(etiqueta)
     return sorted(salida, key=str.casefold)
+
+
+def _reuniones_filtrar_directorio(registros, consulta="", campo_busqueda="Asunto",
+                                 fecha_desde=None, fecha_hasta=None,
+                                 estado="Todos", responsable="Todos", minuta="Todas"):
+    """Filtrado local y sin llamadas a Google: admite palabras sueltas y sin acentos.
+
+    La fecha siempre es la de celebración de la reunión (no la fecha de entrega
+    de la minuta). El resultado conserva cada documento con su identificador.
+    """
+    palabras = normalizar_texto(consulta).split()
+    encontrados = []
+    for r in registros:
+        fecha = r.get("fecha")
+        if fecha_desde is not None and (fecha is None or fecha < fecha_desde):
+            continue
+        if fecha_hasta is not None and (fecha is None or fecha > fecha_hasta):
+            continue
+        if estado != "Todos" and r.get("estado") != estado:
+            continue
+        if responsable != "Todos" and r.get("responsable") != responsable:
+            continue
+        if minuta != "Todas" and _reuniones_etiqueta_minuta(r) != minuta:
+            continue
+        campos = [r.get("asunto", "")]
+        if campo_busqueda == "Todos los campos":
+            seguimiento = r.get("minuta") or {}
+            campos += [r.get("ubicacion", ""), r.get("antecedente", ""),
+                       r.get("responsable", ""), seguimiento.get("motivo", ""),
+                       seguimiento.get("observaciones", ""), seguimiento.get("enlace", "")]
+        texto = normalizar_texto(" ".join(str(c or "") for c in campos))
+        if any(palabra not in texto for palabra in palabras):
+            continue
+        encontrados.append(r)
+    return sorted(encontrados, key=lambda r: (
+        r.get("fecha") or datetime.min.date(),
+        r.get("hora") or datetime.min.time(),
+        r.get("fila", 0)), reverse=True)
 
 
 def _modulo_reuniones_setf():
@@ -14651,6 +16131,33 @@ def _modulo_reuniones_setf():
         background:#edf1f2!important;border:1px dashed #a3b3b9!important;
         color:#36576a!important;font-weight:750!important;
     }
+
+    /* Nueva agenda: semana operativa con evidencia de la minuta. */
+    .reun-semana-dia {text-align:center;background:#f8f7f2;border:1px solid #e3e4e3;
+      border-radius:12px;padding:12px 5px;margin:7px 0 13px;display:flex;flex-direction:column;gap:3px}
+    .reun-semana-dia.hoy {border:2px solid #bb924e;background:#fff7e7}
+    .reun-semana-dia span {font-size:10px;font-weight:800;color:#7b8490;letter-spacing:1px}
+    .reun-semana-dia strong {font-size:24px;color:#18384e;line-height:1.2}
+    .reun-semana-dia small {font-size:10px;color:#617786;font-weight:700}
+    .reun-semana-subtitulo {font-size:10px;font-weight:850;letter-spacing:1.3px;color:#a0783d;margin:15px 0}
+    .reun-semana-fecha {padding:7px 0 7px;color:#233e52;font-size:13px;font-weight:850;
+      border-bottom:1px solid #e3e5e5;margin:14px 0 8px}
+    .reun-semana-evento {display:flex;align-items:center;gap:15px;background:#fff;border:1px solid #e1e6e8;
+      border-left:4px solid #b99355;border-radius:11px;padding:13px 15px;margin:5px 0;
+      box-shadow:0 4px 13px rgba(22,47,62,.04)}
+    .reun-semana-evento-hora {flex:none;color:#25495e;font-size:16px;font-weight:850;min-width:52px}
+    .reun-semana-evento-detalle {flex:1;min-width:0}
+    .reun-semana-evento-detalle strong {font-size:14px;display:block;color:#17394f;overflow-wrap:anywhere}
+    .reun-semana-evento-detalle small {color:#657985;font-size:11px;display:block;margin-top:3px}
+    .reun-minuta-chip {font-size:11px;white-space:nowrap;padding:6px 10px;border-radius:20px;
+      font-weight:750;background:#f1f2f4;color:#65717d;border:1px solid #e0e4e7}
+    .reun-minuta-chip.entregada {background:#e3f3e9;color:#2e7350;border-color:#bfdccb}
+    .reun-minuta-chip.esperando {background:#fff0cd;color:#86601c;border-color:#e9d09a}
+    .reun-minuta-chip.faltante {background:#fce9e5;color:#973d3a;border-color:#eccac3}
+    .reun-minuta-chip.sin {background:#edf0f4;color:#4e6071;border-color:#dce3e9}
+    @media(max-width:760px) {.reun-semana-dia{padding:8px 1px}.reun-semana-dia strong{font-size:18px}
+      .reun-semana-dia small{font-size:8px}.reun-semana-evento{flex-wrap:wrap}
+      .reun-minuta-chip{white-space:normal}}
     .st-key-reun_cal_panel .reun-cal-leyenda {
         display:flex;flex-wrap:wrap;gap:9px 16px;
         padding:9px 4px 0;color:#687b84;font-size:11px;font-weight:650;
@@ -14675,6 +16182,109 @@ def _modulo_reuniones_setf():
        .st-key-reun_cal_panel [class*="st-key-reun_eventos_mas_"] button {
            font-size:9px!important;padding:2px!important;
        }
+    }
+
+    /* CALENDARIO VISUAL V3: agenda semanal con tarjetas completas en cada fecha. */
+    .st-key-reun_cal_panel .reun-sem-resumen {display:flex;justify-content:space-between;gap:12px;
+      align-items:center;flex-wrap:wrap;margin:12px 0 7px;color:#637482;font-size:12px;
+      border-bottom:1px solid #e7eceb;padding-bottom:12px}
+    .reun-sem-resumen-principal {color:#233f50!important;font-weight:750}
+    .reun-sem-resumen-principal b {font-size:21px;color:#b28749}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"] {background:#fbfcfc!important;
+      border:1px solid #e1e8eb!important;border-radius:13px!important;
+      padding:8px!important;min-height:230px!important;margin-top:7px!important;
+      box-shadow:0 4px 14px rgba(19,48,61,.035)!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_ocupado"] {
+      background:#fff!important;border-color:#d2dee0!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_hoy"] {
+      background:#fffaf0!important;border:2px solid #c69b55!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"] [data-testid="stVerticalBlock"] {
+      gap:5px!important}
+    .reun-sem-cabecera {display:flex;align-items:center;flex-direction:column;gap:2px;
+      background:#f3f6f7;border-radius:8px;padding:9px 2px 8px;margin-bottom:8px}
+    .reun-sem-dia-nombre {font-size:10px;color:#687b89;font-weight:850;letter-spacing:.8px}
+    .reun-sem-cabecera strong {color:#1d3a4d;font-size:23px;line-height:1.15}
+    .reun-sem-dia-cantidad {font-size:10px;color:#657887;font-weight:700}
+    .reun-sem-vacio {text-align:center;display:flex;flex-direction:column;align-items:center;
+      gap:4px;padding:26px 0 20px;color:#a8b4bd}
+    .reun-sem-vacio>span {font-size:29px;font-weight:300;line-height:1}
+    .reun-sem-vacio small {font-size:10px}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_evento_"] {
+      background:#f6f9fb;border:1px solid #dae4e9;border-left:4px solid #bd985e;
+      border-radius:9px;padding:7px 7px 6px!important;margin:3px 0!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_evento_"] [data-testid="stVerticalBlock"] {
+      gap:4px!important}
+    .reun-sem-evento-visual {display:flex;flex-direction:column;gap:5px;min-width:0}
+    .reun-sem-evento-superior {display:flex;flex-wrap:wrap;justify-content:space-between;
+      gap:4px;align-items:center}
+    .reun-sem-evento-hora {color:#173d55;font-size:11px;font-weight:850}
+    .reun-sem-estado {border-radius:4px;background:#e8eef2;color:#426077;
+      font-size:9px;padding:3px 4px;font-weight:750;overflow-wrap:anywhere}
+    .reun-sem-evento-visual.realizada .reun-sem-estado {background:#dceee3;color:#276947}
+    .reun-sem-evento-visual.cancelada .reun-sem-estado {background:#f8e2de;color:#9a4339}
+    .reun-sem-evento-visual.programada .reun-sem-estado {background:#f8edc9;color:#7c6123}
+    .reun-sem-asunto {font-size:12px;line-height:1.35;color:#203e50;overflow-wrap:anywhere}
+    .reun-sem-detalle {font-size:10px;line-height:1.35;color:#617684;overflow-wrap:anywhere}
+    .reun-sem-minuta {font-size:9px;font-weight:800;line-height:1.35;
+      border-radius:5px;background:#edf1f4;color:#526679;padding:4px 5px;
+      margin-top:2px;overflow-wrap:anywhere}
+    .reun-sem-minuta.entregada {background:#e1f2e7;color:#2c6e49}
+    .reun-sem-minuta.esperando {background:#fcecc8;color:#846122}
+    .reun-sem-minuta.faltante {background:#fbe5e0;color:#923f35}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_evento_"] button {
+      min-height:25px!important;width:100%!important;border:1px solid #d6e1e5!important;
+      border-radius:6px!important;background:#fff!important;color:#31556a!important;
+      padding:2px 4px!important;font-size:10px!important;font-weight:750!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_sem_evento_"] button p {
+      font-size:10px!important}
+    /* Vista mensual: días ocupados destacados y dos fichas visibles con minuta. */
+    .st-key-reun_cal_panel [class*="st-key-reun_dia_"] {
+      height:172px!important;min-height:172px!important;max-height:172px!important;
+      padding:7px!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_ocupado"] {
+      background:#fefefe!important;border:1px solid #cbdade!important;
+      box-shadow:0 3px 10px rgba(25,60,77,.06)!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_actual"] {
+      border:2px solid #be9251!important;background:#fffaf1!important}
+    .reun-cal-cabecera-dia {display:flex;justify-content:space-between;align-items:center;
+      gap:3px;margin:0 0 6px;padding:1px 2px}
+    .st-key-reun_cal_panel .reun-cal-numero {font-size:15px!important;color:#193d50!important}
+    .reun-cal-conteo {background:#e8f0ef;padding:2px 5px;border-radius:5px;
+      font-weight:800;font-size:9px;color:#426a66;text-align:right}
+    .reun-cal-libre {text-align:center;margin-top:30px;color:#ced8dd;font-size:20px}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_"] {border-left:3px solid #a6bac5;
+      border-radius:7px!important;padding:3px 4px!important;margin-bottom:5px!important;
+      background:#eff4f8!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_programada_"] {
+      background:#fff5d8!important;border-left-color:#d5ac55!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_realizada_"] {
+      background:#e5f4e8!important;border-left-color:#64a980!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_cancelada_"] {
+      background:#fbe9e4!important;border-left-color:#c57c76!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_pendiente_"] {
+      background:#edf1f8!important;border-left-color:#93a4c3!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_"] [data-testid="stVerticalBlock"] {
+      gap:1px!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_"] button {
+      border:0!important;background:transparent!important;
+      min-height:23px!important;max-height:27px!important;height:27px!important;
+      padding:2px 1px!important;text-align:left!important;color:#233e50!important;
+      font-weight:750!important;font-size:10px!important}
+    .st-key-reun_cal_panel [class*="st-key-reun_evento_"] button p {
+      color:inherit!important;font-size:10px!important}
+    .reun-cal-minuta-resumen {font-size:9px;font-weight:650;color:#657d83;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 2px 2px}
+    /* Radio de vistas con aspecto de selector de calendario, sin perder su estado. */
+    [class*="st-key-reun_vista_calendario"] {background:rgba(255,255,255,.9);
+      border:1px solid #dce4e6;border-radius:12px;padding:8px 14px;margin-bottom:5px}
+    @media(max-width:800px) {
+      .st-key-reun_cal_panel [class*="st-key-reun_dia_"] {
+        height:150px!important;min-height:150px!important;max-height:150px!important;
+        padding:3px!important}
+      .reun-cal-conteo {font-size:8px;padding:1px 2px}
+      .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"] {min-height:150px!important;padding:5px!important}
+      .reun-sem-asunto {font-size:11px}
+      .reun-sem-detalle {font-size:10px}
     }
     </style>
     """, unsafe_allow_html=True)
@@ -14728,8 +16338,9 @@ def _modulo_reuniones_setf():
     st.caption("Acceso compartido: cualquier integrante autenticado de SETF puede crear, "
                "consultar y modificar todas las reuniones. Los cambios quedan registrados por usuario.")
 
-    pestana_agenda, pestana_registro, pestana_editar, pestana_historial = st.tabs([
-        "▦ Agenda y calendario", "＋ Nueva reunión", "✎ Editar reuniones", "◷ Historial",
+    pestana_agenda, pestana_registro, pestana_editar, pestana_seguimiento, pestana_historial = st.tabs([
+        "▦ Agenda y calendario", "＋ Nueva reunión", "✎ Editar reuniones",
+        "▤ Minutas y seguimiento", "◷ Historial",
     ])
     # El catálogo se obtiene de las cuentas SETF, NO de las reuniones registradas.
     # Incluye a usuarios con acceso a ambas áreas y responsables adicionales de Secrets.
@@ -14742,39 +16353,279 @@ def _modulo_reuniones_setf():
     opciones_filtro_responsables = sorted(set(responsables + responsables_historicos), key=str.casefold)
 
     with pestana_agenda:
-        st.markdown('<div class="setf-reun-seccion">Agenda mensual</div>', unsafe_allow_html=True)
-        if "reun_cal_ano" not in st.session_state:
-            st.session_state.reun_cal_ano = hoy.year
-            st.session_state.reun_cal_mes = hoy.month
-        with st.container(key="reun_cal_panel"):
-            col_prev, col_mes, col_next = st.columns([1, 5, 1], vertical_alignment="center")
-            with col_prev:
-                if st.button("← Anterior", key="reun_mes_anterior", use_container_width=True):
-                    st.session_state.reun_cal_mes -= 1
-                    if st.session_state.reun_cal_mes == 0:
-                        st.session_state.reun_cal_mes = 12
-                        st.session_state.reun_cal_ano -= 1
-                    st.rerun()
-            with col_mes:
-                st.markdown(f'<h3 class="reun-cal-mes notranslate" translate="no" lang="es-MX">'
-                            f'{_REUNIONES_MESES[st.session_state.reun_cal_mes - 1].capitalize()} '
-                            f'{st.session_state.reun_cal_ano}</h3>', unsafe_allow_html=True)
-            with col_next:
-                if st.button("Siguiente →", key="reun_mes_siguiente", use_container_width=True):
-                    st.session_state.reun_cal_mes += 1
-                    if st.session_state.reun_cal_mes == 13:
-                        st.session_state.reun_cal_mes = 1
-                        st.session_state.reun_cal_ano += 1
-                    st.rerun()
-            _reuniones_calendario_interactivo(
-                reuniones, st.session_state.reun_cal_ano, st.session_state.reun_cal_mes)
-            st.markdown(
-                '<div class="reun-cal-leyenda notranslate" translate="no" lang="es-MX">'
-                '<span><i class="programada"></i>Programada</span>'
-                '<span><i class="realizada"></i>Realizada</span>'
-                '<span><i class="cancelada"></i>Cancelada</span>'
-                '<span><i class="pendiente"></i>Por confirmar</span>'
-                '</div>', unsafe_allow_html=True)
+        st.markdown("""<style>
+        [class*="st-key-reun_vista_calendario"] [role="radiogroup"] {
+            display:flex;gap:12px;flex-wrap:wrap;padding:4px 0 2px;
+        }
+        [class*="st-key-reun_vista_calendario"] label {
+            background:rgba(255,255,255,.92)!important;border:1px solid #d9e3e8!important;
+            border-radius:999px!important;padding:8px 14px!important;min-height:auto!important;
+            box-shadow:0 4px 12px rgba(23,51,67,.05)!important;
+        }
+        [class*="st-key-reun_vista_calendario"] label:has(input:checked) {
+            background:linear-gradient(135deg,#fff6df,#f0dfb8)!important;
+            border-color:#c69b54!important;box-shadow:0 6px 15px rgba(164,126,62,.14)!important;
+        }
+        .reun-sem-banner {
+            display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+            background:linear-gradient(120deg,#fffdf7,#f7f3e8);border:1px solid #eadfc7;
+            border-left:4px solid #c69b54;border-radius:14px;padding:14px 16px;margin:10px 0 6px;
+            box-shadow:0 8px 20px rgba(25,48,62,.06);
+        }
+        .reun-sem-banner strong {display:block;color:#17384e;font-size:18px;line-height:1.2;margin-top:2px}
+        .reun-sem-banner small {display:block;color:#627886;font-size:11px;margin-top:3px}
+        .reun-sem-banner-chip {display:inline-flex;align-items:center;gap:6px;background:#e9f0f3;
+            color:#355a6f;border:1px solid #d4e0e6;border-radius:999px;padding:4px 10px;
+            font-size:10px;font-weight:850;letter-spacing:1px;margin-bottom:6px;}
+        .reun-sem-banner-resumen {display:flex;gap:10px;flex-wrap:wrap}
+        .reun-sem-banner-resumen span {background:#fff;border:1px solid #e1e8eb;border-radius:10px;
+            padding:8px 11px;font-size:11px;font-weight:750;color:#355366}
+        .reun-sem-banner-resumen b {font-size:18px;color:#b48643}
+        .reun-sem-banner-resumen .reun-sem-estado-chip {
+            display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+            font-size:12px;font-weight:800;padding:8px 11px;border-radius:10px;
+            border:1px solid #dee5e8;background:#f4f7f8;color:#334e60;
+        }
+        .reun-sem-banner-resumen .reun-sem-estado-chip b {font-size:17px;color:inherit}
+        .reun-sem-banner-resumen .reun-sem-estado-chip.realizada {
+            background:#e4f3e9;color:#276545;border-color:#acd3bb}
+        .reun-sem-banner-resumen .reun-sem-estado-chip.programada {
+            background:#fff2d3;color:#88651f;border-color:#e5ce92}
+        .reun-sem-banner-resumen .reun-sem-estado-chip.cancelada {
+            background:#fde8e5;color:#963e39;border-color:#ecc0ba}
+        .reun-sem-banner-resumen .reun-sem-estado-chip.pendiente {
+            background:#e8eef7;color:#3e607b;border-color:#bdcfdf}
+        .reun-sem-banner-resumen .reun-sem-estado-chip.ninguno {
+            background:#f1f4f6;color:#607484;border-color:#dce5e9}
+        .reun-sem-desglose {font-weight:750!important;color:#496274!important}
+        @media(max-width:900px) {
+            .reun-sem-banner-resumen {gap:6px}
+            .reun-sem-banner-resumen .reun-sem-estado-chip {padding:6px 8px;font-size:11px}
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_ocupado_"] {
+            background:linear-gradient(180deg,#fffef9,#fbf8ee)!important;border-color:#d9cba6!important;
+            box-shadow:0 8px 20px rgba(135,109,53,.08)!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_programada"] {
+            background:linear-gradient(180deg,#fffaf0,#fff4dc)!important;border-color:#ddbe78!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_realizada"] {
+            background:linear-gradient(180deg,#f5fcf7,#eaf7ee)!important;border-color:#9fcbb1!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_pendiente"] {
+            background:linear-gradient(180deg,#f6f8fc,#edf1f8)!important;border-color:#bcc9db!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_sem_dia_"][class*="_cancelada"] {
+            background:linear-gradient(180deg,#fff8f7,#faece9)!important;border-color:#e2b0a8!important;
+        }
+        .reun-sem-cabecera.programada {background:#fff3d7}
+        .reun-sem-cabecera.realizada {background:#e8f5eb}
+        .reun-sem-cabecera.pendiente {background:#eef3f8}
+        .reun-sem-cabecera.cancelada {background:#fbeae6}
+        .reun-sem-chip-ocupado,.reun-sem-chip-libre {
+            display:inline-flex;align-items:center;justify-content:center;border-radius:999px;
+            padding:3px 8px;font-size:9px;font-weight:850;letter-spacing:.4px;margin-top:3px;
+        }
+        .reun-sem-chip-ocupado {background:#fff;border:1px solid rgba(141,114,61,.18);color:#7a6030}
+        .reun-sem-chip-libre {background:#ffffffb3;border:1px dashed #ccd7dd;color:#7b8d98}
+        .reun-mes-resumen {
+            display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+            margin:8px 0 10px;padding:0 2px;color:#657887;font-size:12px;font-weight:700;
+        }
+        .reun-mes-resumen b {font-size:18px;color:#ad8140}
+        .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_ocupado_"] {
+            background:linear-gradient(180deg,#fffdf8,#f8f5ea)!important;border-color:#d8c8a1!important;
+            box-shadow:0 7px 16px rgba(130,104,57,.07)!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_programada"] {
+            background:linear-gradient(180deg,#fff9ec,#fff0d0)!important;border-color:#dbbc73!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_realizada"] {
+            background:linear-gradient(180deg,#f4fbf6,#e8f4eb)!important;border-color:#9fc7ad!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_pendiente"] {
+            background:linear-gradient(180deg,#f6f8fc,#eef2f8)!important;border-color:#bac7da!important;
+        }
+        .st-key-reun_cal_panel [class*="st-key-reun_dia_"][class*="_cancelada"] {
+            background:linear-gradient(180deg,#fff8f7,#fbece8)!important;border-color:#dfb0a8!important;
+        }
+        .reun-cal-dia-ocupado,.reun-cal-dia-libre {display:block;font-size:9px;font-weight:800;letter-spacing:.4px;
+            margin:-2px 0 5px;color:#6f7f8b}
+        .reun-cal-dia-ocupado {color:#8a6931}
+        .reun-cal-dia-libre {color:#9badb8}
+        </style>""", unsafe_allow_html=True)
+        # Ajustes exclusivos del calendario MENSUAL: no se aplican a la agenda semanal.
+        st.markdown("""<style>
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_dia_"] {
+            height:102px!important;min-height:102px!important;max-height:102px!important;
+            overflow:visible!important;padding:5px 6px!important;margin:0 0 2px!important;
+            border-radius:9px!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_dia_"] [data-testid="stVerticalBlock"] {
+            gap:2px!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-cal-cabecera-dia {
+            margin:0 0 3px!important;padding:0!important;min-height:19px;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-cal-numero {
+            font-size:13px!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-cal-conteo {
+            padding:1px 4px!important;font-size:9px!important;white-space:nowrap;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-cal-libre-compacto {
+            margin-top:12px!important;line-height:1!important;font-size:15px!important;
+            color:#c6d2d7!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-primera {
+            display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;
+            overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+            font-size:10px;line-height:1.25;font-weight:700;color:#2a5366;
+            padding:2px 1px;margin:1px 0 3px;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-primera span:last-child {
+            display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-punto {
+            flex:none;width:7px;height:7px;border-radius:50%;background:#8fa5b6;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-punto.programada {background:#d4aa4d}
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-punto.realizada {background:#65a480}
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-punto.cancelada {background:#c67f76}
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_mes_lista_"] button {
+            width:100%!important;min-height:24px!important;height:24px!important;
+            max-height:24px!important;border:1px solid #c4d8df!important;
+            padding:2px 5px!important;font-size:10px!important;font-weight:800!important;
+            color:#28566a!important;background:#ffffffd9!important;border-radius:6px!important;
+            box-shadow:none!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_mes_lista_"] button p {
+            font-size:10px!important;line-height:1.1!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_mes_lista_"] button:hover {
+            background:#e8f2f4!important;border-color:#87aab9!important;
+        }
+        .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_dia_"][class*="_fuera"] {
+            background:#f4f6f6!important;opacity:.62!important;
+        }
+        @media(max-width:800px) {
+            .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto [class*="st-key-reun_dia_"] {
+                height:93px!important;min-height:93px!important;max-height:93px!important;
+                padding:4px!important;
+            }
+            .st-key-reun_cal_panel .st-key-reun_cal_mensual_compacto .reun-mes-primera {font-size:9px!important}
+        }
+        /* Leyenda mensual más legible; estilos limitados al calendario de SETF. */
+        .st-key-reun_cal_panel .reun-cal-leyenda.reun-cal-leyenda-v5 {
+            display:block!important;margin:14px 0 3px!important;
+            padding:13px 15px!important;background:#f8fafb!important;
+            border:1px solid #d9e2e7!important;border-left:4px solid #b88e4e!important;
+            border-radius:12px!important;box-shadow:0 4px 13px rgba(26,53,69,.05)!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-titulo {
+            color:#24465a!important;font-size:11px!important;font-weight:850!important;
+            letter-spacing:1px!important;margin-bottom:10px!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-items {
+            display:flex!important;align-items:center!important;gap:9px!important;flex-wrap:wrap!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item {
+            display:inline-flex!important;align-items:center!important;gap:9px!important;
+            padding:8px 12px!important;border:1px solid!important;
+            border-radius:9px!important;font-size:12px!important;font-weight:800!important;
+            line-height:1.2!important;white-space:nowrap!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.programada {
+            background:#fff1c9!important;color:#75540f!important;border-color:#e6c77b!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.realizada {
+            background:#e3f3e9!important;color:#256443!important;border-color:#add2bd!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.cancelada {
+            background:#fce8e5!important;color:#953e39!important;border-color:#e8bcb6!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.pendiente {
+            background:#e8f0f8!important;color:#345a76!important;border-color:#b9ccdd!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item i {
+            width:13px!important;height:13px!important;flex:none!important;
+            border-radius:4px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,.09)!important;
+        }
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.programada i {background:#d4aa4d!important;}
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.realizada i {background:#65a480!important;}
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.cancelada i {background:#c67f76!important;}
+        .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item.pendiente i {background:#89a4bc!important;}
+        @media(max-width:640px) {
+            .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-items {gap:6px!important}
+            .st-key-reun_cal_panel .reun-cal-leyenda-v5 .reun-legend-item {padding:7px 9px!important;font-size:11px!important}
+        }
+        </style>""", unsafe_allow_html=True)
+        st.markdown('<div class="setf-reun-seccion">Agenda de reuniones</div>', unsafe_allow_html=True)
+        st.caption("Cada reunión aparece dentro de su fecha con horario y seguimiento de minuta. "
+                   "Cambia entre el calendario semanal y mensual y abre la ficha para ver todos sus datos.")
+        vista_cal = st.radio("Vista de agenda", ["Semana · seguimiento", "Mes · calendario"],
+                             horizontal=True, key="reun_vista_calendario")
+        if vista_cal == "Semana · seguimiento":
+            from datetime import timedelta as _td_semana
+            if "reun_semana_inicio" not in st.session_state:
+                st.session_state.reun_semana_inicio = hoy - _td_semana(days=hoy.weekday())
+            inicio = st.session_state.reun_semana_inicio
+            with st.container(key="reun_cal_panel"):
+                anterior, rango, hoy_btn, siguiente = st.columns([1, 4, 1, 1], vertical_alignment="center")
+                with anterior:
+                    if st.button("← Semana", key="reun_semana_anterior", use_container_width=True):
+                        st.session_state.reun_semana_inicio -= _td_semana(days=7)
+                        st.rerun()
+                with rango:
+                    st.markdown(f'<h3 class="reun-cal-mes">{inicio:%d/%m/%Y} — '
+                                f'{(inicio + _td_semana(days=6)):%d/%m/%Y}</h3>',
+                                unsafe_allow_html=True)
+                with hoy_btn:
+                    if st.button("Hoy", key="reun_semana_hoy", use_container_width=True):
+                        st.session_state.reun_semana_inicio = hoy - _td_semana(days=hoy.weekday())
+                        st.rerun()
+                with siguiente:
+                    if st.button("Semana →", key="reun_semana_siguiente", use_container_width=True):
+                        st.session_state.reun_semana_inicio += _td_semana(days=7)
+                        st.rerun()
+                _reuniones_agenda_semanal(reuniones, inicio)
+        else:
+            if "reun_cal_ano" not in st.session_state:
+                st.session_state.reun_cal_ano = hoy.year
+                st.session_state.reun_cal_mes = hoy.month
+            with st.container(key="reun_cal_panel"):
+                col_prev, col_mes, col_next = st.columns([1, 5, 1], vertical_alignment="center")
+                with col_prev:
+                    if st.button("← Anterior", key="reun_mes_anterior", use_container_width=True):
+                        st.session_state.reun_cal_mes -= 1
+                        if st.session_state.reun_cal_mes == 0:
+                            st.session_state.reun_cal_mes = 12
+                            st.session_state.reun_cal_ano -= 1
+                        st.rerun()
+                with col_mes:
+                    st.markdown(f'<h3 class="reun-cal-mes notranslate" translate="no" lang="es-MX">'
+                                f'{_REUNIONES_MESES[st.session_state.reun_cal_mes - 1].capitalize()} '
+                                f'{st.session_state.reun_cal_ano}</h3>', unsafe_allow_html=True)
+                with col_next:
+                    if st.button("Siguiente →", key="reun_mes_siguiente", use_container_width=True):
+                        st.session_state.reun_cal_mes += 1
+                        if st.session_state.reun_cal_mes == 13:
+                            st.session_state.reun_cal_mes = 1
+                            st.session_state.reun_cal_ano += 1
+                        st.rerun()
+                with st.container(key="reun_cal_mensual_compacto"):
+                    _reuniones_calendario_interactivo(
+                        reuniones, st.session_state.reun_cal_ano, st.session_state.reun_cal_mes)
+                st.markdown(
+                    '<div class="reun-cal-leyenda reun-cal-leyenda-v5 notranslate" '
+                    'translate="no" lang="es-MX" aria-label="Simbología de los estados de reunión">'
+                    '<div class="reun-legend-titulo">SIMBOLOGÍA · ESTADO DE LAS REUNIONES</div>'
+                    '<div class="reun-legend-items">'
+                    '<span class="reun-legend-item programada"><i class="programada"></i>Programada</span>'
+                    '<span class="reun-legend-item realizada"><i class="realizada"></i>Realizada</span>'
+                    '<span class="reun-legend-item cancelada"><i class="cancelada"></i>Cancelada</span>'
+                    '<span class="reun-legend-item pendiente"><i class="pendiente"></i>Por confirmar</span>'
+                    '</div></div>', unsafe_allow_html=True)
 
         st.markdown('<div class="setf-reun-seccion">Próximas reuniones</div>', unsafe_allow_html=True)
         proximas = sorted((r for r in reuniones if r["fecha"] >= hoy and r["estado"] in
@@ -14807,68 +16658,146 @@ def _modulo_reuniones_setf():
                 '</div></div>', unsafe_allow_html=True)
         with st.container(key="reun_consulta_area"):
             st.markdown('<div class="setf-reun-seccion">Consultar todas las reuniones</div>', unsafe_allow_html=True)
-            st.markdown('<div class="reun-consulta-encabezado"><span>CONSULTA DOCUMENTAL · SETF</span><h3>Directorio institucional</h3><p>Localiza reuniones por asunto, ubicación, antecedentes o responsable.</p></div>', unsafe_allow_html=True)
-            st.markdown('<div class="reun-filtros-titulo">⌕ &nbsp; Búsqueda y filtros</div>', unsafe_allow_html=True)
-            consulta, filtro_estado, filtro_resp = st.columns([3, 1.5, 2], gap="medium")
-            with consulta:
-                busqueda = st.text_input("Buscar reunión", placeholder="Buscar por asunto, lugar, antecedente o responsable...", key="reun_buscar")
+            st.markdown('<div class="reun-consulta-encabezado"><span>CONSULTA DOCUMENTAL · SETF</span>'
+                        '<h3>Directorio institucional</h3>'
+                        '<p>Encuentra reuniones por una sola palabra del asunto, fecha o estado de la minuta. '
+                        'Selecciona una fila para consultar su ficha completa.</p></div>',
+                        unsafe_allow_html=True)
+            st.markdown('<div class="reun-filtros-titulo">⌕ &nbsp; Búsqueda y filtros</div>',
+                        unsafe_allow_html=True)
+            columna_buscar, columna_campo = st.columns([3.4, 1.2], gap="medium")
+            with columna_buscar:
+                busqueda = st.text_input(
+                    "Buscar asunto por palabra", key="reun_buscar",
+                    placeholder="Ej. nariz, subestaciones, andenes…",
+                    help="No necesitas escribir el asunto completo. Admite una o varias palabras y no distingue acentos.",
+                )
+            with columna_campo:
+                campo_busqueda = st.selectbox(
+                    "Buscar en", ["Asunto", "Todos los campos"], key="reun_campo_busqueda",
+                    help="Asunto: busca palabras en el título. Todos los campos: también en ubicación, antecedente, responsable y comentarios de minuta.",
+                )
+            filtro_fecha, filtro_estado, filtro_minuta, filtro_resp = st.columns(
+                [1.2, 1.2, 1.45, 1.6], gap="small",
+            )
+            with filtro_fecha:
+                tipo_fecha = st.selectbox("Fecha de la reunión", ["Todas", "Fecha exacta", "Rango"],
+                                          key="reun_tipo_fecha")
             with filtro_estado:
-                filtra_estado = st.selectbox("Estado", ["Todos", *_REUNIONES_ESTADOS], key="reun_filtro_estado")
+                filtra_estado = st.selectbox("Estado de la reunión", ["Todos", *_REUNIONES_ESTADOS],
+                                            key="reun_filtro_estado")
+            with filtro_minuta:
+                filtra_minuta = st.selectbox(
+                    "Estado de minuta",
+                    ["Todas", "Entregada", "Pendiente de entrega", "No entregada",
+                     "Sin registrar", "No aplica (cancelada)"],
+                    key="reun_directorio_filtro_minuta",
+                )
             with filtro_resp:
-                filtra_resp = st.selectbox("Responsable", ["Todos", *opciones_filtro_responsables], key="reun_filtro_responsable")
+                filtra_resp = st.selectbox("Responsable", ["Todos", *opciones_filtro_responsables],
+                                          key="reun_filtro_responsable")
+            fecha_desde = fecha_hasta = None
+            fecha_incompleta = False
+            if tipo_fecha == "Fecha exacta":
+                fecha_desde = st.date_input("Seleccionar fecha", value=hoy,
+                                            format="DD/MM/YYYY", key="reun_fecha_dia")
+                fecha_hasta = fecha_desde
+            elif tipo_fecha == "Rango":
+                from datetime import timedelta as _td_dir
+                rango = st.date_input("Desde / hasta (inclusive)",
+                                      value=(hoy - _td_dir(days=30), hoy),
+                                      format="DD/MM/YYYY", key="reun_fecha_rango")
+                if isinstance(rango, (tuple, list)) and len(rango) == 2:
+                    fecha_desde, fecha_hasta = rango
+                else:
+                    fecha_incompleta = True
+                    st.info("Selecciona las dos fechas para completar el rango de búsqueda.")
             limpiar_col, explicacion_col = st.columns([1.25, 4.75], vertical_alignment="center")
             with limpiar_col:
                 if st.button("↺ Limpiar filtros", key="reun_limpiar_filtros", use_container_width=True):
-                    for clave in ("reun_buscar", "reun_filtro_estado", "reun_filtro_responsable"):
+                    for clave in ("reun_buscar", "reun_campo_busqueda", "reun_tipo_fecha",
+                                  "reun_fecha_dia", "reun_fecha_rango", "reun_filtro_estado",
+                                  "reun_directorio_filtro_minuta", "reun_filtro_responsable"):
                         st.session_state.pop(clave, None)
                     st.rerun()
             with explicacion_col:
-                st.caption("Los filtros se aplican al instante, sin alterar la información registrada.")
-            filtradas = []
-            for r in reuniones:
-                texto = " ".join((r["asunto"], r["ubicacion"], r["antecedente"], r["responsable"])).casefold()
-                if busqueda.strip().casefold() not in texto:
-                    continue
-                if filtra_estado != "Todos" and r["estado"] != filtra_estado:
-                    continue
-                if filtra_resp != "Todos" and r["responsable"] != filtra_resp:
-                    continue
-                filtradas.append(r)
+                st.caption("Coincidencias en tiempo real; no modifica reuniones ni minutas guardadas.")
+
+            filtradas = ([] if fecha_incompleta else _reuniones_filtrar_directorio(
+                reuniones, consulta=busqueda, campo_busqueda=campo_busqueda,
+                fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
+                estado=filtra_estado, responsable=filtra_resp, minuta=filtra_minuta,
+            ))
             filas_tabla = [{"Fecha": r["fecha"].strftime("%d/%m/%Y"),
                             "Hora": r["hora"].strftime("%H:%M") if r["hora"] else r["datos"][2],
                             "Asunto": r["asunto"], "Ubicación": r["ubicacion"],
                             "Asignación": r["responsable"], "Estado": r["estado"],
+                            "Minuta": _reuniones_etiqueta_minuta(r),
                             "Antecedente": r["antecedente"], "Fila": r["fila"]}
-                           for r in sorted(filtradas, key=lambda r: (r["fecha"], r["hora"] or datetime.min.time()), reverse=True)]
+                           for r in filtradas]
             with st.container(key="reun_tabla_institucional"):
                 st.markdown(
                     f'<div class="reun-tabla-intro"><div>Directorio de reuniones</div>'
                     f'<span>{len(filas_tabla)} REGISTROS</span></div>',
-                    unsafe_allow_html=True)
-                tabla_df = pd.DataFrame(filas_tabla, columns=[
-                    "Fecha", "Hora", "Asunto", "Ubicación", "Asignación", "Estado", "Antecedente", "Fila"])
-                # Los valores originales permanecen intactos; el formato solo cambia la vista.
-                def estilo_fila_reuniones(row):
-                    tonos = {"Programada": "#fff9eb", "Realizada": "#edf7f1",
-                             "Cancelada": "#fff0ef", "Por confirmar": "#f1f5f7"}
-                    color = tonos.get(str(row.get("Estado", "")), "#ffffff")
-                    return [f"background-color: {color}; color: #193b51;" if col == "Estado" else "color: #193b51;" for col in row.index]
-                tabla_estilizada = tabla_df.style.apply(estilo_fila_reuniones, axis=1)
-                st.dataframe(
-                    tabla_estilizada, use_container_width=True, hide_index=True, row_height=47,
-                    column_config={
-                        "Fecha": st.column_config.TextColumn("FECHA", width="small"),
-                        "Hora": st.column_config.TextColumn("HORA", width="small"),
-                        "Asunto": st.column_config.TextColumn("ASUNTO", width="large"),
-                        "Ubicación": st.column_config.TextColumn("UBICACIÓN", width="medium"),
-                        "Asignación": st.column_config.TextColumn("RESPONSABLE", width="medium"),
-                        "Estado": st.column_config.TextColumn("ESTADO", width="small"),
-                        "Antecedente": st.column_config.TextColumn("ANTECEDENTE", width="medium"),
-                        "Fila": None,
-                    },
-                    key="reun_tabla_consulta",
+                    unsafe_allow_html=True,
                 )
-            st.caption("Los antecedentes se registran en la nueva pestaña REUNIONES_APP. "
+                if not filtradas:
+                    st.info("No hay reuniones que coincidan con los filtros seleccionados.")
+                else:
+                    st.caption("Selecciona una fila de la tabla; debajo aparecerá la opción para ver sus detalles y minuta.")
+                    tabla_df = pd.DataFrame(filas_tabla, columns=[
+                        "Fecha", "Hora", "Asunto", "Ubicación", "Asignación", "Estado", "Minuta", "Antecedente", "Fila",
+                    ])
+                    # Conserva el estilo previo; la tabla ahora permite seleccionar una fila.
+                    def estilo_fila_reuniones(row):
+                        tonos = {"Programada": "#fff9eb", "Realizada": "#edf7f1",
+                                 "Cancelada": "#fff0ef", "Por confirmar": "#f1f5f7"}
+                        color = tonos.get(str(row.get("Estado", "")), "#ffffff")
+                        return [f"background-color: {color}; color: #193b51;" if col == "Estado"
+                                else "color: #193b51;" for col in row.index]
+
+                    tabla_estilizada = tabla_df.style.apply(estilo_fila_reuniones, axis=1)
+                    # Una clave por conjunto filtrado evita que seleccionar una fila antigua
+                    # abra accidentalmente otra reunión después de cambiar de filtros.
+                    identidades = [(r.get("id") or "", r.get("fila"),
+                                    r["fecha"].isoformat(), r.get("asunto")) for r in filtradas]
+                    firma_vista = hashlib.sha256(json.dumps({
+                        "ids": identidades, "texto": busqueda, "campo": campo_busqueda,
+                        "inicio": str(fecha_desde), "fin": str(fecha_hasta),
+                        "estado": filtra_estado, "minuta": filtra_minuta,
+                        "responsable": filtra_resp,
+                    }, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:14]
+                    seleccion_tabla = st.dataframe(
+                        tabla_estilizada, use_container_width=True, hide_index=True, row_height=47,
+                        on_select="rerun", selection_mode="single-row",
+                        column_config={
+                            "Fecha": st.column_config.TextColumn("FECHA", width="small"),
+                            "Hora": st.column_config.TextColumn("HORA", width="small"),
+                            "Asunto": st.column_config.TextColumn("ASUNTO", width="large"),
+                            "Ubicación": st.column_config.TextColumn("UBICACIÓN", width="medium"),
+                            "Asignación": st.column_config.TextColumn("RESPONSABLE", width="medium"),
+                            "Estado": st.column_config.TextColumn("ESTADO", width="small"),
+                            "Minuta": st.column_config.TextColumn("MINUTA", width="medium"),
+                            "Antecedente": st.column_config.TextColumn("ANTECEDENTE", width="medium"),
+                            "Fila": None,
+                        },
+                        key=f"reun_tabla_consulta_{firma_vista}",
+                    )
+                    indices_seleccionados = seleccion_tabla.get("selection", {}).get("rows", [])
+                    if indices_seleccionados:
+                        indice = indices_seleccionados[0]
+                        if isinstance(indice, int) and 0 <= indice < len(filtradas):
+                            reunion_elegida = filtradas[indice]
+                            st.markdown(
+                                "**Reunión seleccionada:** "
+                                + html.escape(str(reunion_elegida.get("asunto") or "Sin asunto"))
+                                + f" · {reunion_elegida['fecha']:%d/%m/%Y}"
+                            )
+                            with st.popover("🔎 Ver detalles y minuta", use_container_width=True):
+                                _reuniones_ficha_calendario(reunion_elegida)
+                    else:
+                        st.caption("Haz clic en una fila para activar «Ver detalles y minuta».")
+            st.caption("La búsqueda se hace sobre los registros ya consultados. "
                        "La hoja histórica Reuniones permanece independiente.")
 
     with pestana_registro:
@@ -15071,6 +17000,7 @@ def _modulo_reuniones_setf():
                             f'<span class="reun-edit-chip">◷ {html.escape(hora_texto)}</span>'
                             f'<span class="reun-edit-estado {clase_estado}">{estado_seguro}</span>'
                             f'<h4>{html.escape(registro["asunto"] or "Sin asunto")}</h4>'
+                            f'<p>Minuta: {html.escape(_reuniones_etiqueta_minuta(registro))}</p>'
                             f'<p>Responsable: {html.escape(registro["responsable"] or "Sin asignar")}'
                             f' &nbsp; · &nbsp; {html.escape(registro["ubicacion"] or "Sin ubicación")}</p>'
                             '</div>', unsafe_allow_html=True)
@@ -15113,6 +17043,7 @@ def _modulo_reuniones_setf():
                         f'<br><strong>Responsable:</strong> {html.escape(r["responsable"] or "Sin asignar")}'
                         f'<br><strong>Ubicación:</strong> {html.escape(r["ubicacion"] or "Sin ubicación")}'
                         f'<br><strong>Estado:</strong> {html.escape(r["estado"])}'
+                        f'<br><strong>Minuta:</strong> {html.escape(_reuniones_etiqueta_minuta(r))}'
                         f'<br><strong>Antecedente:</strong> {html.escape(r["antecedente"] or "Sin antecedente")}'
                         '</div>', unsafe_allow_html=True)
                     if not st.session_state.get("reun_editar_modo", False):
@@ -15183,6 +17114,96 @@ def _modulo_reuniones_setf():
             else:
                 st.caption("Selecciona una reunión de la lista para revisar sus datos antes de editarla.")
 
+    with pestana_seguimiento:
+        st.markdown('<div class="setf-reun-seccion">Seguimiento de minutas por reunión</div>',
+                    unsafe_allow_html=True)
+        st.caption("Cada reunión realizada debe contar con su minuta o con una explicación "
+                   "registrada de por qué no se entregó. Esta sección no altera el catálogo de minutas existente.")
+        seguimiento_activo = [r for r in reuniones if r["estado"] != "Cancelada"]
+        realizadas_para_control = [r for r in seguimiento_activo if r["estado"] == "Realizada"]
+        faltan = sum(_reuniones_etiqueta_minuta(r) == "Sin registrar" for r in realizadas_para_control)
+        esperando = sum(_reuniones_etiqueta_minuta(r) == "Pendiente de entrega" for r in realizadas_para_control)
+        entregadas = sum(_reuniones_etiqueta_minuta(r) == "Entregada" for r in realizadas_para_control)
+        compromisos_vencidos = sum(
+            r["minuta"].get("estado") == "Pendiente de entrega" and
+            bool(_reuniones_fecha(r["minuta"].get("fecha_compromiso"))) and
+            _reuniones_fecha(r["minuta"].get("fecha_compromiso")) < hoy
+            for r in seguimiento_activo
+        )
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Minutas entregadas", entregadas)
+        c2.metric("Pendientes de entrega", esperando)
+        c3.metric("Compromisos vencidos", compromisos_vencidos)
+        c4.metric("Realizadas sin registro", faltan)
+        if faltan:
+            st.warning(f"Hay {faltan} reunión(es) realizadas sin seguimiento de minuta. "
+                       "Registra la entrega, el compromiso o el motivo de no entrega.")
+        if compromisos_vencidos:
+            st.error(f"Hay {compromisos_vencidos} compromiso(s) de entrega de minuta con fecha vencida.")
+        filtro_minuta = st.selectbox(
+            "Mostrar", ["Todas", "Sin registrar", "Pendiente de entrega", "No entregada", "Entregada"],
+            key="reun_filtro_minuta")
+        lista_seguimiento = sorted(
+            (r for r in seguimiento_activo if filtro_minuta == "Todas" or
+             _reuniones_etiqueta_minuta(r) == filtro_minuta),
+            key=lambda r: (r["fecha"], r["hora"] or datetime.min.time(), r["fila"]),
+            reverse=True,
+        )
+        por_fila_seguimiento = {r["fila"]: r for r in lista_seguimiento}
+        if not lista_seguimiento:
+            st.info("No hay reuniones que correspondan a este filtro.")
+        else:
+            def _etiqueta_opcion_minuta(fila):
+                rr = por_fila_seguimiento[fila]
+                return (f"{rr['fecha']:%d/%m/%Y} · {rr['asunto'][:85]} · "
+                        f"{_reuniones_etiqueta_minuta(rr)} · fila {fila}")
+            fila_seleccionada = st.selectbox(
+                "Selecciona la reunión que deseas documentar",
+                list(por_fila_seguimiento), format_func=_etiqueta_opcion_minuta,
+                key="reun_minuta_seleccion",
+            )
+            actual = por_fila_seguimiento[fila_seleccionada]
+            existente = actual.get("minuta") or _REUNIONES_MINUTAS_VACIA
+            st.markdown(f"**{html.escape(actual['asunto'] or 'Reunión sin asunto')}**")
+            st.caption(f"{actual['fecha']:%d/%m/%Y} · Responsable: {actual['responsable']} · "
+                       f"Estado de la reunión: {actual['estado']}")
+            if existente.get("enlace"):
+                st.link_button("Ver minuta registrada ↗", existente["enlace"])
+            if existente.get("motivo"):
+                st.info("Motivo o compromiso registrado: " + existente["motivo"])
+            st.markdown("**Registrar entrega o justificar ausencia de minuta**")
+            st.caption("Al guardar se registra el usuario, fecha y hora en la bitácora. "
+                       "Si se entrega más adelante, puedes cambiar el estado a Entregada.")
+            opciones_minuta = list(_REUNIONES_MINUTAS_ESTADOS)
+            previo = existente.get("estado") or "Sin registrar"
+            with st.form(f"reun_minuta_formulario_{fila_seleccionada}"):
+                estado_m = st.selectbox("Estado de la minuta *", opciones_minuta,
+                                        index=opciones_minuta.index(previo) if previo in opciones_minuta else 0)
+                enlace_m = st.text_input("Enlace de la minuta (Google Drive u otra URL HTTPS)",
+                                          value=existente.get("enlace", ""),
+                                          placeholder="https://drive.google.com/...")
+                motivo_m = st.text_area("Motivo de no entrega o compromiso pendiente",
+                                        value=existente.get("motivo", ""),
+                                        placeholder="Indica por qué no se entregó o quién se comprometió a entregarla.")
+                fecha_m = st.text_input("Fecha compromiso (DD/MM/AAAA, opcional)",
+                                        value=existente.get("fecha_compromiso", ""),
+                                        placeholder="15/12/2026")
+                observaciones_m = st.text_area("Comentarios y observaciones",
+                                               value=existente.get("observaciones", ""),
+                                               placeholder="Acuerdos, responsable de la entrega o dónde se resguardó la minuta.")
+                enviar_minuta = st.form_submit_button("Guardar seguimiento de minuta",
+                                                     type="primary", use_container_width=True)
+            if enviar_minuta:
+                try:
+                    _reuniones_guardar_seguimiento_minuta(
+                        actual, estado_m, enlace_m, motivo_m, fecha_m, observaciones_m)
+                    st.session_state.reun_minuta_exito = "Seguimiento de minuta guardado correctamente."
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"No se pudo guardar el seguimiento: {error}")
+        if st.session_state.pop("reun_minuta_exito", ""):
+            st.success("Seguimiento de minuta guardado y registrado en el historial.")
+
     with pestana_historial:
         st.markdown('<div class="setf-reun-seccion">Historial de modificaciones</div>', unsafe_allow_html=True)
         st.caption("Se registra quién creó o editó cada reunión y la fecha exacta. "
@@ -15197,15 +17218,1372 @@ def _modulo_reuniones_setf():
             st.error(f"No se pudo cargar la bitácora: {error}")
 
 
+
+# =========================================================
+# SEGUIMIENTO SETF · Correspondencia recibida sin trámite
+# Una sola fuente de datos: pestaña Seguimiento de Control Interno SETF.
+# No se confunden sus SETF-SEG-... con salidas institucionales.
+# =========================================================
+_SEGUIMIENTO_CAMPOS = (
+    "Registro en carpeta", "No. de Oficio", "Fecha_Recepcion", "Asunto",
+    "Estatus", "Proyecto", "Comentarios_Observaciones",
+)
+_SEGUIMIENTO_CABECERAS = {
+    "Registro en carpeta": {"registroencarpeta", "registrocarpeta", "noregistroencarpeta", "noregistrocarpeta", "numeroregistroencarpeta"},
+    "No. de Oficio": {"nodeoficio", "nooficio", "numerodeoficio", "numerooficio"},
+    "Fecha_Recepcion": {"fecharecepcion", "fechaderecepcion"},
+    "Asunto": {"asunto"},
+    "Estatus": {"estatus", "estado"},
+    "Proyecto": {"proyecto"},
+    "Comentarios_Observaciones": {"comentariosobservaciones", "comentarios", "observaciones"},
+}
+_SEGUIMIENTO_CODIGO_RE = re.compile(r"^SETF-SEG-(\d+)$", re.IGNORECASE)
+
+
+def _seg_canon(texto):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", str(texto or "").casefold())
+                   if c.isalnum() and c.isascii())
+
+
+def _seg_encabezados(filas):
+    """Localiza A:G sin tocar datos y explica cualquier discrepancia real.
+
+    El título combinado de A1:G1 no es un encabezado; se evalúan hasta 15 filas.
+    No se aceptan automáticamente hojas equivocadas ni cambios de orden, pues
+    las escrituras de Seguimiento usan columnas físicas fijas A:G.
+    """
+    candidatos = []
+    for indice, fila in enumerate(filas[:15]):
+        celdas = [str(c or "").strip() for c in (list(fila) + [""] * 7)[:7]]
+        normalizados = [_seg_canon(c) for c in celdas]
+        coinciden = [normalizados[i] in _SEGUIMIENTO_CABECERAS[campo]
+                     for i, campo in enumerate(_SEGUIMIENTO_CAMPOS)]
+        if all(coinciden):
+            return indice + 1
+        candidatos.append((sum(coinciden), indice + 1, celdas, coinciden))
+
+    # Priorizar la fila que más se asemeje a los encabezados, sin interpretar
+    # ninguna fila de documentos recibidos como cabecera válida.
+    if candidatos:
+        cantidad, numero_fila, celdas, coinciden = max(candidatos, key=lambda x: x[0])
+        columnas = "ABCDEFG"
+        discrepancias = [
+            f"{columnas[i]}: «{celdas[i][:75] or '(vacío)'}»; esperado «{campo}»"
+            for i, (campo, bien) in enumerate(zip(_SEGUIMIENTO_CAMPOS, coinciden))
+            if not bien
+        ]
+        # El diagnóstico solo muestra la fila candidata; no lista registros
+        # completos ni revela credenciales de Google.
+        detalle = "; ".join(discrepancias[:7])
+        raise ValueError(
+            f"No coinciden los encabezados A:G. Mejor fila candidata: {numero_fila} "
+            f"({cantidad}/7 campos reconocidos). Diferencias: {detalle}. "
+            "No se modificó Google Sheets."
+        )
+    raise ValueError(
+        "Google Sheets devolvió una pestaña sin filas en A:G. "
+        "Verifica que se está consultando el libro correcto. No se modificó nada."
+    )
+
+
+def _seg_fecha(valor):
+    """Devuelve DD/MM/AAAA; admite fechas de Excel y fechas normales de Sheets."""
+    from datetime import date, datetime, timedelta
+    if hasattr(valor, "to_pydatetime"):
+        valor = valor.to_pydatetime()
+    if isinstance(valor, (date, datetime)):
+        return valor.strftime("%d/%m/%Y")
+    if isinstance(valor, (float, int)) and not isinstance(valor, bool):
+        if float(valor).is_integer() and 1 <= float(valor) <= 150000:
+            return (datetime(1899, 12, 30) + timedelta(days=int(valor))).strftime("%d/%m/%Y")
+    cadena = str(valor or "").strip()
+    if not cadena:
+        return ""
+    if re.fullmatch(r"\d{4,6}(?:\.0+)?", cadena):
+        numero = float(cadena)
+        if 10000 <= numero <= 150000:
+            return (datetime(1899, 12, 30) + timedelta(days=int(numero))).strftime("%d/%m/%Y")
+    for formato in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%d/%m/%y", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M:%S"):
+        try:
+            return datetime.strptime(cadena, formato).strftime("%d/%m/%Y")
+        except ValueError:
+            continue
+    return ""  # Fallar cerrado en una fecha que no se puede interpretar.
+
+
+def _seg_consecutivo(texto):
+    coincidencia = _SEGUIMIENTO_CODIGO_RE.fullmatch(str(texto or "").strip())
+    return int(coincidencia.group(1)) if coincidencia else None
+
+
+def _seg_datos_desde_filas(filas):
+    """Analiza una instantánea A:G, sin alterar los formatos de la hoja maestra."""
+    fila_cabecera = _seg_encabezados(filas)
+    registros = []
+    codigos = set()
+    numeros_reservados = set()
+    ultimo_ocupado = fila_cabecera
+    secuencias = []
+    ancho = 3
+    for posicion, fila in enumerate(filas[fila_cabecera:], start=fila_cabecera + 1):
+        celdas = [str(x or "").strip() for x in (list(fila) + [""] * 7)[:7]]
+        if not any(celdas):
+            continue
+        ultimo_ocupado = posicion
+        codigo = celdas[0].upper()
+        numero_control = _seg_consecutivo(codigo)
+        if numero_control is not None:
+            if numero_control in numeros_reservados:
+                raise ValueError(f"El consecutivo físico {numero_control} aparece repetido en Seguimiento.")
+            numeros_reservados.add(numero_control)
+            codigos.add(codigo)
+            secuencias.append(numero_control)
+            ancho = max(ancho, len(codigo.rsplit('-', 1)[-1]))
+        # No contar fórmulas/reservas sin datos como correspondencia existente.
+        if any(celdas[1:]):
+            registro = dict(zip(_SEGUIMIENTO_CAMPOS, celdas))
+            registro["_fila"] = posicion
+            registros.append(registro)
+    return {
+        "cabecera": fila_cabecera, "registros": registros,
+        "ultimo_ocupado": ultimo_ocupado,
+        "maximo": max(secuencias, default=0), "ancho": ancho,
+        "reservados": codigos,
+    }
+
+
+def _seg_validar_campos(celdas):
+    """No. recibido repetible; consecutivo de carpeta reservado a la plataforma."""
+    if isinstance(celdas, dict):
+        valores = [celdas.get(campo, "") for campo in _SEGUIMIENTO_CAMPOS[1:]]
+    else:
+        valores = list(celdas)
+    if len(valores) != 6:
+        raise ValueError("Se esperan los seis campos del documento recibido.")
+    texto = [str(v or "").strip() for v in valores]
+    texto[1] = _seg_fecha(valores[1])
+    if not texto[0] or not texto[1] or not texto[2]:
+        raise ValueError("No. de oficio recibido, fecha de recepción y asunto son obligatorios.")
+    if len(texto[0]) > 200 or len(texto[2]) > 1500 or any(len(c) > 2500 for c in texto):
+        raise ValueError("Un campo supera la longitud admitida.")
+    texto[3] = texto[3] or "Seguimiento"
+    return texto
+
+
+def _seg_huella(valores):
+    """Detecta importaciones duplicadas exactas sin prohibir un oficio recibido repetido."""
+    return tuple(_seg_canon(x) for x in (valores[0], _seg_fecha(valores[1]), valores[2], valores[4]))
+
+
+def _seg_preparar_masivo(tabla):
+    """Acepta tabla con encabezado en cualquier fila temprana, o columnas B:G."""
+    if hasattr(tabla, "values"):
+        filas = tabla.fillna("").values.tolist()
+    else:
+        filas = list(tabla)
+    filas = [[str(x or "").strip() for x in list(fila)] for fila in filas]
+    filas = [fila for fila in filas if any(fila)]
+    if not filas:
+        return []
+    inicio = 0
+    es_siete = False
+    for i, fila in enumerate(filas[:15]):
+        tokens = [_seg_canon(c) for c in fila]
+        if len(tokens) >= 7 and all(tokens[j] in _SEGUIMIENTO_CABECERAS[c]
+                                   for j,c in enumerate(_SEGUIMIENTO_CAMPOS)):
+            inicio, es_siete = i + 1, True
+            break
+        if len(tokens) >= 6 and all(tokens[j] in _SEGUIMIENTO_CABECERAS[c]
+                                   for j,c in enumerate(_SEGUIMIENTO_CAMPOS[1:])):
+            inicio, es_siete = i + 1, False
+            break
+    resultado = []
+    errores = []
+    for linea, fila in enumerate(filas[inicio:], start=inicio + 1):
+        if not any(fila):
+            continue
+        if es_siete or (len(fila) >= 7 and _seg_consecutivo(fila[0]) is not None):
+            datos = (fila + [""] * 7)[1:7]  # Nunca reusar el registro en carpeta importado.
+        else:
+            datos = (fila + [""] * 6)[:6]
+        if not any(datos):
+            continue
+        try:
+            resultado.append(_seg_validar_campos(datos))
+        except ValueError as exc:
+            errores.append(f"Fila {linea}: {exc}")
+    if errores:
+        raise ValueError("Corrige los datos antes de guardar: " + "; ".join(errores[:8]) +
+                         (f"; y {len(errores)-8} problemas más" if len(errores) > 8 else ""))
+    if len(resultado) > 300:
+        raise ValueError("Por seguridad, realiza cargas de máximo 300 documentos cada vez.")
+    return resultado
+
+
+def _seg_probar_importacion(nuevos, existentes):
+    """Saltar coincidencias exactas y duplicados en el mismo lote; no bloquear antecedentes compartidos."""
+    huellas = {_seg_huella([r.get(k, "") for k in _SEGUIMIENTO_CAMPOS[1:]]) for r in existentes}
+    admitidos, omitidos = [], []
+    for datos in nuevos:
+        huella = _seg_huella(datos)
+        if huella in huellas:
+            omitidos.append(datos)
+        else:
+            admitidos.append(datos)
+            huellas.add(huella)
+    return admitidos, omitidos
+
+
+def _seg_exigir_area():
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Seguimiento solo está disponible en SETF.")
+
+
+def _seg_puede_editar():
+    return _area_activa_validada() == "setf" and puede_administrar_oficios_actual()
+
+
+def _seg_libro_id():
+    """Por defecto comparte Control Interno SETF con Minutas.
+
+    Si Seguimiento reside en otro libro, se puede indicar explícitamente su ID
+    en [setf].seguimiento_spreadsheet_id, sin cambiar el libro de Minutas.
+    """
+    configuracion = st.secrets["setf"]
+    especifico = str(configuracion.get("seguimiento_spreadsheet_id", "") or "").strip()
+    if not especifico:
+        return _id_libro_minutas_setf()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,}", especifico):
+        raise ValueError("[setf].seguimiento_spreadsheet_id no es un ID válido de Google Sheets.")
+    return especifico
+
+
+def _seg_nombre_pestana(texto):
+    """Normaliza diferencias invisibles, espacios y mayúsculas del título."""
+    import unicodedata
+    limpio = unicodedata.normalize("NFKC", str(texto or ""))
+    limpio = "".join(c for c in limpio if unicodedata.category(c) != "Cf")
+    return " ".join(limpio.split()).casefold()
+
+
+@st.cache_resource(show_spinner=False)
+def _seg_hoja_recurso(libro_id):
+    """Localiza Seguimiento sin confundirla con otras pestañas o libros."""
+    libro = _cliente_gspread_minutas_setf().open_by_key(libro_id)
+    try:
+        return libro.worksheet("Seguimiento")
+    except gspread.WorksheetNotFound:
+        # Solo se consulta el catálogo si falla la búsqueda literal. No se crea
+        # ni renombra ninguna pestaña y no se escribe ningún dato.
+        hojas = libro.worksheets()
+        coincidencias = [hoja for hoja in hojas
+                         if _seg_nombre_pestana(hoja.title) == "seguimiento"]
+        if len(coincidencias) == 1:
+            return coincidencias[0]
+        disponibles = ", ".join(repr(hoja.title) for hoja in hojas[:25]) or "(ninguna)"
+        if len(hojas) > 25:
+            disponibles += f", ... ({len(hojas)} en total)"
+        titulo_libro = str(getattr(libro, "title", "") or "(sin título disponible)")
+        raise ValueError(
+            f'El archivo configurado se llama «{titulo_libro}», pero no se encontró '
+            f'una pestaña inequívoca «Seguimiento». Pestañas disponibles: {disponibles}. '
+            'Comprueba que el ID de [setf].minutas_spreadsheet_id corresponda '
+            'al libro mostrado en tu navegador. Si Seguimiento está en otro archivo, '
+            'configura [setf].seguimiento_spreadsheet_id con su identificador. '
+            'No se modificó ningún registro.'
+        )
+
+
+def _seg_hoja():
+    _seg_exigir_area()
+    return _seg_hoja_recurso(_seg_libro_id())
+
+
+@st.cache_data(ttl=30, max_entries=4, show_spinner=False)
+def _seg_lectura_cacheada(libro_id):
+    hoja = _seg_hoja_recurso(libro_id)
+    filas = hoja.get("A1:G", value_render_option="FORMATTED_VALUE")
+    try:
+        return _seg_datos_desde_filas(filas)
+    except ValueError as error:
+        # Diagnóstico concreto del archivo abierto, sin hacer más consultas.
+        archivo = getattr(getattr(hoja, "spreadsheet", None), "title", "") or "(sin nombre disponible)"
+        nombre_hoja = getattr(hoja, "title", "Seguimiento")
+        raise ValueError(
+            f"Archivo consultado: «{archivo}»; pestaña: «{nombre_hoja}»; "
+            f"ID del archivo termina en …{libro_id[-6:]}. {error} "
+            "Si esta no es la hoja que ves en el navegador, define "
+            "[setf].seguimiento_spreadsheet_id con el ID de la URL de Control Interno SETF."
+        ) from error
+
+
+def _seg_lectura(refrescar=False):
+    _seg_exigir_area()
+    if refrescar:
+        _seg_lectura_cacheada.clear()
+        _seg_hoja_recurso.clear()
+    return _seg_lectura_cacheada(_seg_libro_id())
+
+
+
+def _seg_url_segura(valor):
+    """Acepta URLs http(s) completas sin derivar ni construir enlaces inexistentes."""
+    from urllib.parse import urlsplit
+    url = str(valor or "").strip()
+    if len(url) > 2048 or any(ord(ch) < 32 for ch in url):
+        return ""
+    try:
+        parte = urlsplit(url)
+        if parte.scheme.lower() not in ("https", "http") or not parte.hostname:
+            return ""
+        if parte.username or parte.password or parte.port == 0:
+            return ""
+    except ValueError:
+        return ""
+    return url
+
+
+def _seg_url_celda_google(celda):
+    """Link completo, rich text, chips o fórmula HYPERLINK del oficio recibido."""
+    if not isinstance(celda, dict):
+        return ""
+    opciones = [celda.get("hyperlink", "")]
+    for run in celda.get("textFormatRuns", []) or []:
+        enlace = ((run.get("format") or {}).get("link") or {}).get("uri", "")
+        opciones.append(enlace)
+    for run in celda.get("chipRuns", []) or []:
+        propiedades = ((run.get("chip") or {}).get("richLinkProperties") or {})
+        opciones.append(propiedades.get("uri", ""))
+    for opcion in opciones:
+        url = _seg_url_segura(opcion)
+        if url:
+            return url
+    # Fórmulas cuando Google no entrega el vínculo calculado como hyperlink.
+    formula = ((celda.get("userEnteredValue") or {}).get("formulaValue") or "")
+    import re
+    hallazgo = re.match(r'^\s*=\s*HYPERLINK\s*\(\s*"((?:""|[^"])*)"\s*[,;]',
+                        str(formula), flags=re.IGNORECASE)
+    if hallazgo:
+        return _seg_url_segura(hallazgo.group(1).replace('""', '"'))
+    return ""
+
+
+def _seg_cliente_sesion_http():
+    """Reutiliza la sesión autenticada de gspread sin crear credenciales adicionales."""
+    cliente = _cliente_gspread_minutas_setf()
+    transporte = getattr(cliente, "http_client", cliente)
+    sesion = getattr(transporte, "session", None)
+    if sesion is None or not callable(getattr(sesion, "get", None)):
+        raise RuntimeError("El cliente gspread no expone una sesión HTTP autenticada.")
+    return sesion
+
+
+def _seg_obtener_grid_enlaces(libro_id, nombre_hoja, inicio, fin):
+    """Un GET de metadatos, limitado a la columna B y filas ocupadas."""
+    nombre_escapado = str(nombre_hoja).replace("'", "''")
+    rango = f"'{nombre_escapado}'!B{inicio}:B{fin}"
+    url_api = f"https://sheets.googleapis.com/v4/spreadsheets/{libro_id}"
+    campos = ("sheets(data(startRow,rowData(values("
+              "hyperlink,textFormatRuns(format(link)),"
+              "chipRuns(chip(richLinkProperties(uri))),"
+              "userEnteredValue(formulaValue)))))")
+    parametros = {"ranges": rango, "fields": campos}
+    sesion = _seg_cliente_sesion_http()
+    for intento in range(3):
+        respuesta = sesion.get(url_api, params=parametros, timeout=25)
+        if respuesta.status_code != 429 or intento == 2:
+            break
+        time.sleep((2, 5)[intento] + random.uniform(0, .4))
+    if not respuesta.ok:
+        raise RuntimeError(f"No se pudieron consultar hipervínculos (Google Sheets HTTP {respuesta.status_code}).")
+    return respuesta.json()
+
+
+def _seg_enlaces_desde_grid(grid):
+    """Asocia hipervínculos a su fila física, aun con celdas vacías intermedias."""
+    resultado = {}
+    for hoja in (grid or {}).get("sheets", []):
+        for data in hoja.get("data", []):
+            inicio = int(data.get("startRow", 0)) + 1
+            for offset, fila in enumerate(data.get("rowData", [])):
+                valores = fila.get("values", []) or []
+                celda = valores[0] if valores else {}
+                enlace = _seg_url_celda_google(celda)
+                if enlace:
+                    resultado[inicio + offset] = enlace
+    return resultado
+
+
+@st.cache_data(ttl=120, max_entries=4, show_spinner=False)
+def _seg_enlaces_cacheados(libro_id, nombre_hoja, primera_fila, ultima_fila):
+    """El caché impide repetir la lectura rica al cambiar filtros o abrir detalles."""
+    if ultima_fila < primera_fila:
+        return {}
+    return _seg_enlaces_desde_grid(
+        _seg_obtener_grid_enlaces(libro_id, nombre_hoja, primera_fila, ultima_fila)
+    )
+
+
+def _seg_lectura_fresca(hoja):
+    # La misma validación protege las operaciones de escritura: nunca guardar
+    # si las columnas reales no coinciden con el esquema institucional.
+    return _seg_datos_desde_filas(hoja.get("A1:G", value_render_option="FORMATTED_VALUE"))
+
+
+def _seg_solicitud_alta_vinculada(sheet_id, fila, codigo, datos, enlace):
+    """Prepara una escritura atómica A:G con texto del oficio enlazado en B.
+
+    Se usan valores de texto para evitar la interpretación de fórmulas o
+    alteraciones de folios. No se modifican los formatos visuales de la hoja.
+    """
+    url = _seg_url_segura(enlace)
+    if not url:
+        raise ValueError("El enlace debe ser una URL completa HTTP/HTTPS válida.")
+    valores = [str(codigo), *(str(valor) for valor in datos)]
+    if len(valores) != 7:
+        raise ValueError("Se requieren los siete campos A:G de Seguimiento.")
+    celdas = [{"userEnteredValue": {"stringValue": valor}} for valor in valores]
+    # El usuario ve en Google Sheets el texto del número de oficio, no la URL.
+    celdas[1]["textFormatRuns"] = [{
+        "startIndex": 0, "format": {"link": {"uri": url}}
+    }]
+    return {"updateCells": {
+        "start": {"sheetId": int(sheet_id), "rowIndex": int(fila) - 1, "columnIndex": 0},
+        "rows": [{"values": celdas}],
+        "fields": "userEnteredValue,textFormatRuns",
+    }}
+
+
+def _seg_registrar_lote(nuevos, enlace_nuevo=""):
+    """Una escritura del bloque, después de validar el estado fresco de la hoja.
+
+    No reintentar automáticamente escrituras. El candado solo es intra-proceso;
+    las ediciones desde Google Sheets pueden ocurrir mientras se guarda.
+    """
+    _seg_exigir_area()
+    if not _seg_puede_editar():
+        raise PermissionError("Solo la administración documental SETF puede dar de alta correspondencia.")
+    if not nuevos or len(nuevos) > 300:
+        raise ValueError("Selecciona entre 1 y 300 documentos válidos.")
+    validados = [_seg_validar_campos(c) for c in nuevos]
+    url_nuevo = str(enlace_nuevo or "").strip()
+    if url_nuevo:
+        url_nuevo = _seg_url_segura(url_nuevo)
+        if not url_nuevo:
+            raise ValueError("El enlace de Drive debe ser una URL completa válida (https://...).")
+        if len(validados) != 1:
+            raise ValueError("El enlace individual solo se admite con un documento por alta.")
+    with _candado_minutas_instancia():
+        hoja = _seg_hoja()
+        actual = _seg_lectura_fresca(hoja)
+        pendientes, duplicados = _seg_probar_importacion(validados, actual["registros"])
+        if not pendientes:
+            return [], len(duplicados)
+        inicio = actual["ultimo_ocupado"] + 1
+        fin = inicio + len(pendientes) - 1
+        # Revisa fórmulas ocultas e información antes de escribir. Solo se admite
+        # sustituir fórmulas preparadas en A; nunca otras celdas no vacías.
+        preparados = hoja.get(f"A{inicio}:G{fin}", value_render_option="FORMULA")
+        for desplazamiento, fila in enumerate(preparados):
+            valores = (list(fila) + [""] * 7)[:7]
+            if any(str(c).strip() for c in valores[1:]):
+                raise RuntimeError(f"La fila {inicio+desplazamiento} cambió en Sheets. "
+                                   "Actualiza y revisa los datos antes de reintentar.")
+            if valores[0] and not str(valores[0]).startswith("="):
+                raise RuntimeError("Encontré un identificador reservado en la próxima fila. "
+                                   "Actualiza Seguimiento antes de registrar.")
+        maximo = actual["maximo"]
+        ancho = actual["ancho"]
+        claves = [f"SETF-SEG-{maximo+i:0{ancho}d}" for i in range(1, len(pendientes) + 1)]
+        if set(claves) & actual["reservados"]:
+            raise RuntimeError("Existe un consecutivo de carpeta duplicado. No se guardó nada.")
+        # Un alta con vínculo se ejecuta de forma atómica: datos A:G y
+        # hipervínculo del texto del oficio en B en UN SOLO batchUpdate.
+        # Si Google rechaza la petición, no debe quedar un alta a medias.
+        if url_nuevo:
+            solicitud = _seg_solicitud_alta_vinculada(
+                hoja.id, inicio, claves[0], pendientes[0], url_nuevo
+            )
+            solicitudes = []
+            filas_disponibles = int(getattr(hoja, "row_count", 0) or 0)
+            if fin > filas_disponibles:
+                solicitudes.append({"appendDimension": {
+                    "sheetId": int(hoja.id), "dimension": "ROWS",
+                    "length": fin - filas_disponibles,
+                }})
+            solicitudes.append(solicitud)
+            url_api = f"https://sheets.googleapis.com/v4/spreadsheets/{_seg_libro_id()}:batchUpdate"
+            try:
+                respuesta = _seg_cliente_sesion_http().post(
+                    url_api, json={"requests": solicitudes}, timeout=25
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    "No se recibió confirmación de Google Sheets. Revisa si el nuevo "
+                    "registro aparece en Seguimiento antes de intentar guardarlo otra vez."
+                ) from exc
+            if not respuesta.ok:
+                raise RuntimeError(
+                    f"Google Sheets rechazó el registro con enlace (HTTP {respuesta.status_code}). "
+                    "No vuelvas a guardarlo sin comprobar primero la hoja."
+                )
+        else:
+            # RAW protege códigos, ceros iniciales, texto y evita fórmulas del usuario.
+            hoja.update(range_name=f"A{inicio}:G{fin}",
+                        values=[[codigo, *datos] for codigo, datos in zip(claves, pendientes)],
+                        value_input_option="RAW")
+        _seg_lectura_cacheada.clear()
+        _seg_enlaces_cacheados.clear()
+        return claves, len(duplicados)
+
+
+def _seg_editar_registro(codigo, original, nuevos):
+    _seg_exigir_area()
+    if not _seg_puede_editar():
+        raise PermissionError("No tienes permiso para modificar Seguimiento.")
+    datos = _seg_validar_campos(nuevos)
+    # Cambiar el texto de una celda con hipervínculo puede borrar el enlace rico
+    # de Google Sheets. Los otros seis campos siguen editables.
+    if (str(datos[0]).strip() != str(original.get("No. de Oficio", "")).strip()
+            and original.get("_enlace_documento")):
+        raise ValueError("Este número de oficio tiene un documento vinculado. "
+                         "Para conservar su enlace, corrige el número desde Google Sheets "
+                         "y utiliza Actualizar registros.")
+    with _candado_minutas_instancia():
+        hoja = _seg_hoja()
+        estado = _seg_lectura_fresca(hoja)
+        coincidencias = [r for r in estado["registros"]
+                         if str(r["Registro en carpeta"]).upper() == str(codigo).upper()]
+        if len(coincidencias) != 1:
+            raise ValueError("No se encontró un registro físico único; se canceló la edición.")
+        actual = coincidencias[0]
+        previos = [str(original.get(c, "")).strip() for c in _SEGUIMIENTO_CAMPOS[1:]]
+        en_hoja = [str(actual.get(c, "")).strip() for c in _SEGUIMIENTO_CAMPOS[1:]]
+        if previos != en_hoja:
+            raise RuntimeError("Otro usuario cambió este documento en Google Sheets. "
+                               "Actualiza el listado antes de editar.")
+        cambios = [dict(range=f"{chr(ord('B')+i)}{actual['_fila']}", values=[[valor]])
+                   for i, (valor, anterior) in enumerate(zip(datos, previos))
+                   if valor != anterior]
+        if not cambios:
+            return False
+        # Una única petición, solo las celdas modificadas; conserva hipervínculos y
+        # formatos de las demás celdas, y nunca toca el consecutivo de columna A.
+        hoja.batch_update(cambios, value_input_option="RAW")
+        _seg_lectura_cacheada.clear()
+        _seg_enlaces_cacheados.clear()
+        return True
+
+
+
+def _seg_vincular_documento(codigo, original, nueva_url):
+    """Vincula una URL al número recibido; preserva su texto y usa una sola escritura.
+
+    Lee el estado fresco antes de guardar; NO reintenta escrituras ambiguas.
+    La columna A con el control físico nunca se modifica.
+    """
+    _seg_exigir_area()
+    if not _seg_puede_editar():
+        raise PermissionError("Solo la administración documental SETF puede vincular documentos.")
+    enlace = _seg_url_segura(nueva_url)
+    if not enlace:
+        raise ValueError("Captura una URL completa que empiece con https:// o http://.")
+    with _candado_minutas_instancia():
+        hoja = _seg_hoja()
+        estado = _seg_lectura_fresca(hoja)
+        coincidencias = [r for r in estado["registros"]
+                         if str(r["Registro en carpeta"]).upper() == str(codigo).upper()]
+        if len(coincidencias) != 1:
+            raise ValueError("No se localizó un registro físico único. Actualiza y vuelve a seleccionar.")
+        actual = coincidencias[0]
+        previos = [str(original.get(c, "")).strip() for c in _SEGUIMIENTO_CAMPOS]
+        actuales = [str(actual.get(c, "")).strip() for c in _SEGUIMIENTO_CAMPOS]
+        if previos != actuales:
+            raise RuntimeError("Otro usuario modificó esta correspondencia. Actualiza antes de guardar el enlace.")
+        fila = actual["_fila"]
+        grilla = _seg_obtener_grid_enlaces(_seg_libro_id(), hoja.title, fila, fila)
+        enlace_actual = _seg_enlaces_desde_grid(grilla).get(fila, "")
+        if enlace_actual != str(original.get("_enlace_documento", "")):
+            raise RuntimeError("El vínculo cambió en Google Sheets. Actualiza antes de sobrescribirlo.")
+        if enlace == enlace_actual:
+            return False
+        texto_oficio = str(actual["No. de Oficio"]).strip()
+        if not texto_oficio:
+            raise ValueError("Registra primero el número de oficio recibido.")
+        # El texto queda intacto; el vínculo rico es de una única celda.
+        cuerpo = {"requests": [{"updateCells": {
+            "start": {"sheetId": int(hoja.id), "rowIndex": fila - 1, "columnIndex": 1},
+            "rows": [{"values": [{
+                "userEnteredValue": {"stringValue": texto_oficio},
+                "textFormatRuns": [{"startIndex": 0, "format": {
+                    "link": {"uri": enlace}}}],
+            }]}],
+            "fields": "userEnteredValue,textFormatRuns",
+        }}]}
+        url_api = f"https://sheets.googleapis.com/v4/spreadsheets/{_seg_libro_id()}:batchUpdate"
+        try:
+            respuesta = _seg_cliente_sesion_http().post(url_api, json=cuerpo, timeout=25)
+        except Exception as exc:
+            raise RuntimeError("No se recibió confirmación del guardado del enlace. "
+                               "Actualiza primero y comprueba si el cambio quedó aplicado; "
+                               "no repitas automáticamente la operación.") from exc
+        if not respuesta.ok:
+            raise RuntimeError(f"Google Sheets rechazó el nuevo enlace (HTTP {respuesta.status_code}).")
+        _seg_lectura_cacheada.clear()
+        _seg_enlaces_cacheados.clear()
+        return True
+
+def _seg_leer_archivo_carga(archivo):
+    import io
+    nombre = str(archivo.name).lower()
+    contenido = archivo.getvalue()
+    if len(contenido) > 10 * 1024 * 1024:
+        raise ValueError("El archivo debe ser menor a 10 MB.")
+    if nombre.endswith(".xlsx"):
+        libro = pd.ExcelFile(io.BytesIO(contenido))
+        hoja = "Seguimiento" if "Seguimiento" in libro.sheet_names else libro.sheet_names[0]
+        return pd.read_excel(libro, sheet_name=hoja, header=None, dtype=str, keep_default_na=False)
+    if nombre.endswith(".csv"):
+        for codificacion in ("utf-8-sig", "cp1252"):
+            try:
+                return pd.read_csv(io.BytesIO(contenido), header=None, dtype=str,
+                                   sep=None, engine="python", encoding=codificacion,
+                                   keep_default_na=False)
+            except UnicodeDecodeError:
+                continue
+    raise ValueError("Adjunta un archivo Excel .xlsx o CSV .csv válido.")
+
+
+def _seg_limpiar_filtros():
+    """Callback previo al rerun: Streamlit prohíbe mutar widgets ya renderizados."""
+    for clave, inicial in {
+        "seg_buscar": "", "seg_proyecto_filtro": "Todos",
+        "seg_estatus_filtro": "Todos", "seg_desde": None, "seg_hasta": None,
+    }.items():
+        st.session_state[clave] = inicial
+
+
+def _seg_tabla_estilizada_datos(registros):
+    """Representación de lectura para el grid; nunca modifica las filas de Sheets."""
+    columnas = [
+        "_fila", "Registro físico", "No. de oficio recibido", "Recepción",
+        "Asunto", "Estatus", "Proyecto", "Abrir documento", "Observaciones",
+    ]
+    datos = []
+    for registro in registros:
+        datos.append({
+            "_fila": int(registro["_fila"]),
+            "Registro físico": str(registro.get("Registro en carpeta", "")),
+            "No. de oficio recibido": str(registro.get("No. de Oficio", "")),
+            "Recepción": str(registro.get("Fecha_Recepcion", "")),
+            "Asunto": str(registro.get("Asunto", "")),
+            "Estatus": str(registro.get("Estatus", "")),
+            "Proyecto": str(registro.get("Proyecto", "")),
+            # Validar de nuevo antes de introducir URLs en el navegador.
+            "Abrir documento": _seg_url_segura(registro.get("_enlace_documento", "")),
+            "Observaciones": str(registro.get("Comentarios_Observaciones", "")),
+        })
+    return pd.DataFrame(datos, columns=columnas)
+
+
+def _seg_tabla_profesional(consultables):
+    """Una sola tabla. AgGrid cuando esté instalado; fallback nativo sin romper la app.
+
+    Los enlaces se abren directamente en la propia fila. No se realizan
+    lecturas de Google aquí ni se exponen acciones de escritura.
+    """
+    if not consultables:
+        st.info("No hay documentos que coincidan con los filtros seleccionados.")
+        return None
+
+    tabla = _seg_tabla_estilizada_datos(consultables)
+    registro_por_fila = {int(registro["_fila"]): registro for registro in consultables}
+    try:
+        from st_aggrid import AgGrid, GridOptionsBuilder, JsCode, GridUpdateMode
+    except ImportError:
+        # Streamlit dibuja la tabla nativa en canvas y no permite text-align
+        # por columna. Sangría moderada SOLO en los valores presentados:
+        # apariencia centrada sin ensanchar la tabla ni alterar Google Sheets.
+        # El acceso/selección sigue usando los registros originales.
+        tabla_nativa = tabla.drop(columns=["_fila"]).copy()
+        tabla_nativa["Registro físico"] = "  " + tabla_nativa["Registro físico"].fillna("").astype(str)
+        tabla_nativa["Estatus"] = "  " + tabla_nativa["Estatus"].fillna("").astype(str)
+        opciones = {
+            "_fila": None,
+            # Anchos compactos para que Observaciones siga visible en escritorio.
+            # «Seguimiento» cabe completo en 128 px con 2 espacios de presentación.
+            "Registro físico": st.column_config.TextColumn("Registro físico", width=140),
+            "No. de oficio recibido": st.column_config.TextColumn("No. de oficio recibido", width=173),
+            "Recepción": st.column_config.TextColumn("Recepción", width=101),
+            "Asunto": st.column_config.TextColumn("Asunto", width=318),
+            "Estatus": st.column_config.TextColumn("Estatus", width=130),
+            "Proyecto": st.column_config.TextColumn("Proyecto", width=155),
+            # La sangría aproxima el centrado en el LinkColumn de Streamlit.
+            "Abrir documento": st.column_config.LinkColumn(
+                "Ver documento", display_text="\u2003\u2003Abrir documento", width=155,
+                help="Abre el enlace original del documento",),
+            "Observaciones": st.column_config.TextColumn("Observaciones", width=178),
+        }
+        seleccion = st.dataframe(
+            tabla_nativa, hide_index=True, use_container_width=True,
+            row_height=39, height=475, on_select="rerun", selection_mode="single-row",
+            column_config={k:v for k,v in opciones.items() if v is not None and k!="_fila"},
+            key="seg_grid_nativo_v121",
+        )
+        indices = (seleccion.selection.rows if getattr(seleccion, "selection", None) else [])
+        if indices and 0 <= indices[0] < len(consultables):
+            return consultables[int(indices[0])]
+        return None
+
+    # HTML seguro: el valor procede de URL previamente validada, no se
+    # interpola dentro de JavaScript. textContent evita interpretar texto externo.
+    enlace_js = JsCode(r"""function(params) {
+        const url = params.value || '';
+        const elemento = document.createElement(url ? 'a' : 'span');
+        elemento.className = url ? 'seg-abrir-grid' : 'seg-sin-documento';
+        if (url) {
+            elemento.href = url;
+            elemento.target = '_blank';
+            elemento.rel = 'noopener noreferrer';
+            elemento.textContent = '↗  Abrir documento';
+            elemento.addEventListener('click', function(ev) { ev.stopPropagation(); });
+        } else {
+            elemento.textContent = 'Sin enlace';
+        }
+        return elemento;
+    }""")
+    numero_oficio_js = JsCode(r"""function(params) {
+        const nombre = String(params.value || '');
+        const url = String((params.data || {})['Abrir documento'] || '');
+        const elemento = document.createElement(url ? 'a' : 'span');
+        elemento.textContent = nombre;
+        if (url) {
+            elemento.href = url;
+            elemento.target = '_blank';
+            elemento.rel = 'noopener noreferrer';
+            elemento.className = 'seg-numero-oficio-link';
+            elemento.title = 'Abrir documento vinculado a este número de oficio';
+            elemento.addEventListener('click', function(ev) { ev.stopPropagation(); });
+        }
+        return elemento;
+    }""")
+    estatus_js = JsCode(r"""function(params) {
+        const elemento = document.createElement('span');
+        elemento.className = 'seg-estado-grid';
+        elemento.textContent = params.value || '—';
+        return elemento;
+    }""")
+    configuracion = GridOptionsBuilder.from_dataframe(tabla)
+    configuracion.configure_default_column(editable=False, sortable=True,
+                                            filter=True, resizable=True)
+    configuracion.configure_column("_fila", hide=True)
+    configuracion.configure_column("Registro físico", header_name="Registro físico",
+                                    minWidth=126, width=139, pinned="left", filter=True,
+                                    cellClass="seg-columna-registro-centro",
+                                    headerClass="seg-cabecera-registro-centro")
+    configuracion.configure_column("No. de oficio recibido", minWidth=147, width=176,
+                                    cellRenderer=numero_oficio_js)
+    configuracion.configure_column("Recepción", minWidth=99, width=105)
+    configuracion.configure_column("Asunto", minWidth=242, flex=2.65, tooltipField="Asunto")
+    configuracion.configure_column("Estatus", minWidth=122, width=143,
+                                    cellRenderer=estatus_js,
+                                    cellClass="seg-columna-estatus-centro",
+                                    headerClass="seg-cabecera-estatus-centro")
+    configuracion.configure_column("Proyecto", minWidth=140, flex=1.1)
+    # El enlace precede a Observaciones, como en la tabla nativa.
+    # No fijar el enlace a la derecha: AgGrid lo movería detrás de Observaciones.
+    configuracion.configure_column("Abrir documento", header_name="Ver documento",
+                                    minWidth=149, width=158,
+                                    cellRenderer=enlace_js, filter=False, sortable=False,
+                                    cellClass="seg-columna-abrir",
+                                    headerClass="seg-cabecera-abrir")
+    configuracion.configure_column("Observaciones", minWidth=160, flex=1.1,
+                                    tooltipField="Observaciones")
+    configuracion.configure_selection(selection_mode="single", use_checkbox=True,
+                                      suppressRowClickSelection=False)
+    configuracion.configure_pagination(enabled=True, paginationAutoPageSize=False,
+                                       paginationPageSize=15)
+    configuracion.configure_grid_options(rowHeight=39, headerHeight=41,
+                                         animateRows=False, suppressMovableColumns=True,
+                                         suppressCellFocus=True, enableCellTextSelection=True,
+                                         rowBuffer=6, tooltipShowDelay=350)
+    css = {
+        ".ag-root-wrapper": {"border": "1px solid #d6e1e8!important", "border-radius": "10px!important", "overflow": "hidden!important"},
+        ".ag-header": {"background": "#143c51!important", "border-bottom": "0!important"},
+        ".ag-header-cell-text": {"color": "#ffffff!important", "font-weight": "700!important", "font-size": "12px!important"},
+        ".ag-header-cell": {"border-right": "1px solid rgba(255,255,255,.11)!important"},
+        ".ag-row-even": {"background": "#ffffff!important"},
+        ".ag-row-odd": {"background": "#f7fafc!important"},
+        ".ag-row-hover": {"background": "#edf4f7!important"},
+        ".ag-row-selected": {"background": "#fff4df!important", "box-shadow": "inset 3px 0 0 #bf9242!important"},
+        ".ag-cell": {"border-right": "1px solid #ebeff2!important", "font-size": "12px!important", "color": "#254154!important", "display": "flex!important", "align-items": "center!important"},
+        ".ag-paging-panel": {"border-top": "1px solid #e0e8ed!important", "color": "#556e7d!important"},
+        ".seg-numero-oficio-link": {"color": "#185e86!important", "text-decoration": "underline!important", "text-underline-offset": "3px!important", "font-weight": "700!important", "cursor": "pointer!important"},
+        ".seg-abrir-grid": {"display": "inline-flex!important", "align-items": "center!important", "border": "1px solid #c29b56!important", "border-radius": "7px!important", "padding": "5px 8px!important", "font-size": "11px!important", "color": "#8c651e!important", "background": "#fffaf1!important", "font-weight": "750!important", "text-decoration": "none!important", "white-space": "nowrap!important"},
+        ".ag-cell.seg-columna-abrir": {"justify-content": "center!important", "text-align": "center!important"},
+        ".ag-header-cell.seg-cabecera-abrir .ag-header-cell-label": {"justify-content": "center!important"},
+        ".ag-cell.seg-columna-registro-centro": {"justify-content": "center!important", "text-align": "center!important"},
+        ".ag-header-cell.seg-cabecera-registro-centro .ag-header-cell-label": {"justify-content": "center!important"},
+        ".ag-cell.seg-columna-estatus-centro": {"justify-content": "center!important", "text-align": "center!important"},
+        ".ag-header-cell.seg-cabecera-estatus-centro .ag-header-cell-label": {"justify-content": "center!important"},
+        ".seg-sin-documento": {"color": "#9aa8b2!important", "font-size": "11px!important"},
+        ".seg-estado-grid": {"display": "inline-block!important", "border-radius": "999px!important", "background": "#e1eff8!important", "color": "#185071!important", "padding": "4px 9px!important", "font-weight": "750!important", "font-size": "11px!important"},
+    }
+    respuesta = AgGrid(
+        tabla, gridOptions=configuracion.build(),
+        height=480, use_container_width=True,
+        theme="alpine", custom_css=css, allow_unsafe_jscode=True,
+        update_mode=GridUpdateMode.SELECTION_CHANGED,
+        key="seg_aggrid_v121", reload_data=False,
+    )
+    seleccionados = (respuesta.get("selected_rows") if isinstance(respuesta, dict)
+                     else getattr(respuesta, "selected_rows", None))
+    if isinstance(seleccionados, pd.DataFrame):
+        seleccionados = seleccionados.to_dict("records")
+    if isinstance(seleccionados, list) and seleccionados:
+        fila = seleccionados[0].get("_fila") if isinstance(seleccionados[0], dict) else None
+        try:
+            return registro_por_fila.get(int(fila))
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def _modulo_seguimiento_setf():
+    _seg_exigir_area()
+    st.markdown("""<style>
+    /* Rediseño limitado a Seguimiento. Ningún selector afecta otros módulos. */
+    .seg-v121-marca {display:none}
+    .stMainBlockContainer:has(.seg-v121-marca) {
+        max-width:1620px!important;padding-left:1rem!important;
+        padding-right:1rem!important;
+    }
+    .seg-hero {
+        position:relative;overflow:hidden;isolation:isolate;
+        background:linear-gradient(106deg,#0c2b41 0%,#154c65 65%,#205c72 100%);
+        border-left:6px solid #d3a042;border-radius:14px;
+        min-height:148px;display:flex;align-items:center;padding:25px 38px;
+        box-shadow:0 9px 22px rgba(13,45,65,.15);margin:8px 0 18px;
+    }
+    .seg-hero::before {content:"";position:absolute;inset:0;
+        background:radial-gradient(ellipse at 70% 40%,rgba(255,255,255,.07),transparent 45%);
+        pointer-events:none;z-index:-1;}
+    .seg-hero::after {content:"";position:absolute;right:18px;top:-35px;
+        width:14px;height:240px;border-left:4px solid #e1b350;
+        border-right:2px solid rgba(245,202,108,.7);transform:rotate(36deg);}
+    .seg-hero-copy {z-index:1;position:relative;max-width:78%;}
+    .seg-hero small {display:block;color:#e6b45b;font-size:11px;letter-spacing:2.3px;
+        font-weight:850;margin-bottom:10px;}
+    .seg-hero h2 {font-size:clamp(24px,2.35vw,34px);line-height:1.12;
+        color:white!important;margin:0 0 9px;font-weight:850;}
+    .seg-hero p {font-size:13px;color:#dfebf2!important;margin:0;}
+    .seg-hero-graphic {position:absolute;right:35px;bottom:0;opacity:.42;height:137px;
+        z-index:0;pointer-events:none;}
+    .seg-metric {background:linear-gradient(180deg,#fff,#fbfcfd);
+        border:1px solid #d6e1e8;border-radius:12px;height:69px;
+        box-shadow:0 4px 11px rgba(22,52,70,.045);padding:11px 13px;
+        display:flex;gap:13px;align-items:center;}
+    .seg-metric-ico {width:38px;height:40px;flex-shrink:0;display:flex;align-items:center;
+        justify-content:center;color:#af8129;font-size:21px;border-radius:9px;
+        background:#fff9ef;border:1px solid #f0e4d0;}
+    .seg-metric-label {font-size:11px;font-weight:650;color:#657e8c;display:block;line-height:1.2;}
+    .seg-metric-value {color:#142e49;font-size:21px;font-weight:850;display:block;
+        line-height:1.2;margin-top:2px;letter-spacing:-.2px;white-space:nowrap;}
+    .seg-metric-code {font-size:17px;}
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_actualizar"] button {
+        border:0!important;background:linear-gradient(180deg,#ca9b36,#a9740c)!important;
+        color:#fff!important;font-weight:800!important;border-radius:10px!important;
+        min-height:47px!important;box-shadow:0 6px 13px rgba(151,104,19,.22)!important;
+    }
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_actualizar"] button p {
+        color:#fff!important;font-size:12px!important;font-weight:800!important;}
+    .seg-kpis-space {height:3px;}
+    .stMainBlockContainer:has(.seg-v121-marca) [data-baseweb="tab-list"] {
+        gap:12px!important;border-bottom:1px solid #d7e1e7!important;margin-top:3px!important;}
+    .stMainBlockContainer:has(.seg-v121-marca) [data-baseweb="tab"] {
+        border-radius:0!important;color:#25465a!important;font-size:13px!important;
+        padding:10px 16px!important;}
+    .stMainBlockContainer:has(.seg-v121-marca) [data-baseweb="tab"][aria-selected="true"] {
+        border-bottom:3px solid #bb8d38!important;color:#987124!important;font-weight:800!important;}
+    .stMainBlockContainer:has(.seg-v121-marca) [data-baseweb="tab-highlight"] {background:#bb8d38!important;}
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_filtros_boceto"],
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_tabla_boceto"] {
+        border:1px solid #d7e1e7!important;border-radius:13px!important;
+        background:rgba(255,255,255,.97)!important;
+        box-shadow:0 7px 18px rgba(17,45,65,.065)!important;
+        padding:14px 20px 18px!important;margin-top:10px!important;margin-bottom:9px!important;
+    }
+    .seg-panel-heading {display:flex;gap:10px;align-items:center;
+        color:#142f47;font-size:15px;font-weight:850;letter-spacing:.45px;
+        margin:1px 0 3px;}
+    .seg-panel-heading::before {content:"";height:21px;width:4px;border-radius:3px;
+        background:#cf9d41;}
+    .seg-panel-sub {font-size:11px;color:#80929e;margin:0 0 6px 15px;}
+    .seg-tabla-cabecera {display:flex;justify-content:space-between;align-items:center;
+        gap:10px;flex-wrap:wrap;color:#19394e;margin:2px 0 4px;}
+    .seg-tabla-cabecera b {font-weight:850;font-size:17px;}
+    .seg-tabla-conteo {color:#758997;font-size:11.5px;font-weight:600;}
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_limpiar_filtros"] button {
+        min-height:39px!important;background:#f9fbfc!important;
+        border:1px solid #8aa2b1!important;color:#264b61!important;
+        border-radius:8px!important;font-size:12px!important;font-weight:750!important;}
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_limpiar_filtros"] button:hover {
+        border-color:#b68a37!important;background:#fff9ed!important;}
+    .seg-panel-detail {border-left:4px solid #c59a56;background:#fff;border-radius:11px;
+        padding:12px 16px;box-shadow:0 3px 11px rgba(14,40,62,.045);}
+    .seg-panel-detail h4 {color:#173a4d;font-size:16px;margin:0;}
+    /* Nuevo documento: tarjeta blanca con campos suaves, sin efecto transparente. */
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] {
+        background:#ffffff!important;border:1px solid #d9e4e9!important;
+        border-radius:15px!important;padding:23px 27px 20px!important;
+        box-shadow:0 7px 20px rgba(18,49,68,.08)!important;
+        margin-top:13px!important;
+    }
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-testid="stForm"] {
+        background:transparent!important;border:0!important;padding:0!important;
+    }
+    .seg-nuevo-heading {font-size:19px;font-weight:850;color:#15394e;
+        margin:0 0 4px;letter-spacing:.1px;}
+    .seg-nuevo-description {font-size:12.5px;color:#708692;margin-bottom:13px;}
+    .seg-nuevo-divider {height:1px;background:#e2eaf0;margin:5px 0 9px;}
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-baseweb="input"] > div,
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-baseweb="textarea"] > div,
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-baseweb="select"] > div {
+        background:#f2f6f9!important;border:1px solid #dce6ed!important;
+        border-radius:8px!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] input,
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] textarea {
+        background:#f2f6f9!important;color:#16384b!important;
+        caret-color:#16384b!important;border-radius:8px!important;
+    }
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-baseweb="input"]:focus-within > div,
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-baseweb="textarea"]:focus-within > div {
+        border-color:#c59a51!important;box-shadow:0 0 0 2px rgba(197,154,81,.14)!important;
+    }
+    .stMainBlockContainer:has(.seg-v121-marca) [class*="st-key-seg_nuevo_tarjeta"] [data-testid="stWidgetLabel"] p {
+        color:#21445a!important;font-size:12.5px!important;font-weight:750!important;
+    }
+    .seg-nuevo-ayuda {background:#f7fafc;border:1px solid #e2eaf0;
+        border-left:3px solid #c79b50;border-radius:7px;padding:10px 12px;
+        font-size:12px;color:#547083;line-height:1.55;margin:3px 0 7px;}
+    .stMainBlockContainer:has(.seg-v121-marca) [data-testid="stDataFrame"] {
+        border:1px solid #dde6eb;border-radius:10px;overflow:hidden;}
+    .stMainBlockContainer:has(.seg-v121-marca) .stButton button[kind="primary"] {
+        background:#2d6653!important;border:1px solid #245e4c!important;color:#fff!important;}
+    @media(max-width:1150px) {
+        .seg-hero {padding:22px 24px;min-height:130px;}
+        .seg-hero-graphic {opacity:.25;right:5px;}
+        .seg-metric {gap:9px;padding:10px;}
+        .seg-metric-value {font-size:18px;}
+        .seg-metric-code {font-size:15px;}
+    }
+    </style>""", unsafe_allow_html=True)
+    st.markdown('<div class="seg-v121-marca"></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="seg-hero">'
+        '<div class="seg-hero-copy">'
+        '<small>SETF · CONTROL FÍSICO DE CORRESPONDENCIA</small>'
+        '<h2>Seguimiento de correspondencia</h2>'
+        '<p>Oficios recibidos sin trámite de salida · Consulta, captura y carga masiva</p>'
+        '</div>'
+        '<svg class="seg-hero-graphic" width="255" height="142" viewBox="0 0 255 142" '
+        'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+        '<path d="M36 43h65l20 20h91a13 13 0 0 1 13 13v63H36z" fill="#8bb4c9" opacity=".44"/>'
+        '<rect x="91" y="16" width="117" height="110" rx="7" transform="rotate(9 91 16)" fill="#b3cfdb" opacity=".5"/>'
+        '<rect x="108" y="30" width="114" height="111" rx="7" transform="rotate(6 108 30)" fill="#dae9ef" opacity=".72"/>'
+        '<path d="M126 54h62M126 69h73M126 84h56" stroke="#2f657a" stroke-width="5" stroke-linecap="round"/>'
+        '<path d="M18 72a10 10 0 0 1 10-10h86l23 21h85a11 11 0 0 1 11 11v55H18z" fill="#7ba7bc"/>'
+        '<path d="M20 86h212v55H20z" fill="#95bdce" opacity=".8"/>'
+        '</svg></div>', unsafe_allow_html=True,
+    )
+    if st.session_state.pop("seg_operacion_exitosa", None):
+        st.success("Operación terminada. Consulta la pestaña Seguimiento de Control Interno SETF.")
+
+    try:
+        fuente = _seg_lectura()
+    except Exception as exc:
+        st.error(f"No se pudo leer Seguimiento: {exc}")
+        st.info("No borres la primera fila ni cambies los encabezados del libro. "
+                "Copia el ID que aparece entre /d/ y /edit en la URL del archivo "
+                "correcto de Control Interno SETF. En .streamlit/secrets.toml, "
+                "dentro de [setf], puedes definir seguimiento_spreadsheet_id "
+                "con ese ID. El error anterior indica exactamente qué libro "
+                "y encabezados recibió la aplicación. No se guardó ningún cambio.")
+        return
+    registros = fuente["registros"]
+    enlaces_por_fila = {}
+    error_enlaces = ""
+    if registros:
+        try:
+            hoja_seg = _seg_hoja()
+            enlaces_por_fila = _seg_enlaces_cacheados(
+                _seg_libro_id(), hoja_seg.title,
+                fuente["cabecera"] + 1, fuente["ultimo_ocupado"])
+        except Exception as exc:
+            # La consulta de texto nunca debe quedar bloqueada si falla la de enlaces.
+            error_enlaces = str(exc)
+    for registro in registros:
+        registro["_enlace_documento"] = (
+            enlaces_por_fila.get(registro["_fila"], "") or
+            _seg_url_segura(registro.get("No. de Oficio", ""))
+        )
+    if error_enlaces:
+        st.warning("Los documentos siguen disponibles en la tabla, pero no se pudieron "
+                   "recuperar los enlaces de Google Sheets. " + error_enlaces +
+                   " Puedes probar con Actualizar registros.")
+    proyectos = sorted({r["Proyecto"] for r in registros if r["Proyecto"]}, key=str.casefold)
+    estados = sorted({r["Estatus"] for r in registros if r["Estatus"]}, key=str.casefold)
+    resumen_docs, resumen_proy, resumen_codigo, resumen_boton = st.columns(
+        [1.05, 1.05, 1.22, 0.82], gap="small", vertical_alignment="center"
+    )
+    with resumen_docs:
+        st.markdown(
+            '<div class="seg-metric"><div class="seg-metric-ico">▤</div><div>'
+            '<span class="seg-metric-label">Total de documentos</span>'
+            f'<strong class="seg-metric-value">{len(registros):,}</strong>'
+            '</div></div>', unsafe_allow_html=True,
+        )
+    with resumen_proy:
+        st.markdown(
+            '<div class="seg-metric"><div class="seg-metric-ico">▱</div><div>'
+            '<span class="seg-metric-label">Total de proyectos</span>'
+            f'<strong class="seg-metric-value">{len(proyectos):,}</strong>'
+            '</div></div>', unsafe_allow_html=True,
+        )
+    with resumen_codigo:
+        st.markdown(
+            '<div class="seg-metric"><div class="seg-metric-ico">◇</div><div>'
+            '<span class="seg-metric-label">Último control</span>'
+            f'<strong class="seg-metric-value seg-metric-code">'
+            f'SETF-SEG-{fuente["maximo"]:0{fuente["ancho"]}d}</strong>'
+            '</div></div>', unsafe_allow_html=True,
+        )
+    with resumen_boton:
+        if st.button("⟳ Actualizar registros", key="seg_actualizar", use_container_width=True):
+            _seg_lectura_cacheada.clear()
+            _seg_enlaces_cacheados.clear()
+            st.rerun()
+    tab_consulta, tab_individual, tab_masivo = st.tabs([
+        "☷  Consultar y editar", "＋  Nuevo documento", "⇪  Carga masiva",
+    ])
+    with tab_consulta:
+        with st.container(key="seg_filtros_boceto", border=False):
+            st.markdown('<div class="seg-panel-heading">⌕ &nbsp; CONSULTA GENERAL DE DOCUMENTOS</div>'
+                        '<div class="seg-panel-sub">Buscar por número, asunto, proyecto, estatus o fecha.</div>',
+                        unsafe_allow_html=True)
+            buscar, por_proyecto, por_estado = st.columns([2.7, 1.6, 1.6], gap="medium")
+            with buscar:
+                consulta = st.text_input("Buscar correspondencia", key="seg_buscar",
+                                         placeholder="Número, asunto, folio físico, proyecto...")
+            with por_proyecto:
+                filtro_p = st.selectbox("Proyecto", ["Todos", *proyectos], key="seg_proyecto_filtro")
+            with por_estado:
+                filtro_e = st.selectbox("Estatus", ["Todos", *estados], key="seg_estatus_filtro")
+            fecha_i, fecha_f, limpiar = st.columns([1.6, 1.6, 1.2], gap="medium", vertical_alignment="bottom")
+            with fecha_i:
+                desde = st.date_input("Fecha desde", value=st.session_state.get("seg_desde"),
+                                      format="DD/MM/YYYY", key="seg_desde")
+            with fecha_f:
+                hasta = st.date_input("Fecha hasta", value=st.session_state.get("seg_hasta"),
+                                      format="DD/MM/YYYY", key="seg_hasta")
+            with limpiar:
+                st.button("⌫ Limpiar filtros", key="seg_limpiar_filtros", use_container_width=True,
+                          on_click=_seg_limpiar_filtros)
+        consultables = []
+        for registro in registros:
+            texto = " ".join(str(registro.get(c, "")) for c in _SEGUIMIENTO_CAMPOS)
+            if _seg_canon(consulta) not in _seg_canon(texto):
+                continue
+            if filtro_p != "Todos" and registro["Proyecto"] != filtro_p:
+                continue
+            if filtro_e != "Todos" and registro["Estatus"] != filtro_e:
+                continue
+            dt = _seg_fecha(registro["Fecha_Recepcion"])
+            if desde or hasta:
+                from datetime import datetime as _dt_seg
+                if not dt:
+                    continue
+                fecha_r = _dt_seg.strptime(dt, "%d/%m/%Y").date()
+                if desde and fecha_r < desde:
+                    continue
+                if hasta and fecha_r > hasta:
+                    continue
+            consultables.append(registro)
+        consultables.sort(key=lambda r: r["_fila"], reverse=True)
+        with st.container(key="seg_tabla_boceto", border=False):
+            con_enlace = sum(bool(r.get("_enlace_documento")) for r in consultables)
+            st.markdown(
+                '<div class="seg-tabla-cabecera">'
+                '<b>▤ &nbsp; Correspondencia recibida</b>'
+                f'<span class="seg-tabla-conteo">{len(consultables):,} registros · '
+                f'{con_enlace:,} con documento vinculado</span></div>',
+                unsafe_allow_html=True,
+            )
+            seleccionado = _seg_tabla_profesional(consultables)
+        if seleccionado is not None:
+            reg = seleccionado
+            st.markdown('<div class="seg-bloque"><h4>Detalle de correspondencia</h4></div>', unsafe_allow_html=True)
+            st.markdown(f"**{html.escape(reg['Registro en carpeta'])}** · "
+                        f"{html.escape(reg['No. de Oficio'])}")
+            st.caption(f"{reg['Fecha_Recepcion']} · {reg['Proyecto']}")
+            st.write(reg["Asunto"])
+            if not reg.get("_enlace_documento"):
+                st.caption("Este oficio no tiene documento vinculado.")
+            if reg["Comentarios_Observaciones"]:
+                st.info(reg["Comentarios_Observaciones"])
+            if not reg["Registro en carpeta"]:
+                st.warning("Este registro no tiene identificador físico. Corrígelo primero en Sheets "
+                           "para evitar modificaciones al expediente equivocado.")
+            elif _seg_puede_editar():
+                with st.expander("🔗 Vincular o actualizar documento", expanded=False):
+                    with st.form(f"seg_enlace_form_{reg['_fila']}"):
+                        nueva_url = st.text_input(
+                            "URL del documento (Google Drive u otro sitio HTTPS)",
+                            value=reg.get("_enlace_documento", ""),
+                            placeholder="https://drive.google.com/...",
+                        )
+                        confirmar_enlace = st.form_submit_button("Guardar vínculo", type="primary")
+                    if confirmar_enlace:
+                        try:
+                            _seg_vincular_documento(reg["Registro en carpeta"], reg, nueva_url)
+                            st.session_state.seg_operacion_exitosa = True
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"No se pudo guardar el vínculo: {exc}")
+                with st.expander("✎ Editar registro seleccionado", expanded=False):
+                    clave = reg["Registro en carpeta"]
+                    with st.form(f"seg_editar_{reg['_fila']}"):
+                        nuevo_num = st.text_input(
+                            "No. de Oficio recibido", value=reg["No. de Oficio"],
+                            disabled=bool(reg.get("_enlace_documento")),
+                            help="Con documento vinculado, cambia este texto desde Sheets para no perder el hipervínculo.",
+                        )
+                        nueva_fecha = st.text_input("Fecha de recepción (DD/MM/AAAA)",
+                                                    value=reg["Fecha_Recepcion"])
+                        nuevo_asunto = st.text_area("Asunto", value=reg["Asunto"], height=90)
+                        c_estado, c_proyecto = st.columns(2)
+                        with c_estado:
+                            nuevo_estado = st.text_input("Estatus", value=reg["Estatus"])
+                        with c_proyecto:
+                            nuevo_proyecto = st.text_input("Proyecto", value=reg["Proyecto"])
+                        nuevos_com = st.text_area("Comentarios / observaciones",
+                                                  value=reg["Comentarios_Observaciones"], height=78)
+                        enviar = st.form_submit_button("Guardar cambios", type="primary")
+                    if enviar:
+                        try:
+                            _seg_editar_registro(clave, reg,
+                                [nuevo_num, nueva_fecha, nuevo_asunto,
+                                 nuevo_estado, nuevo_proyecto, nuevos_com])
+                            st.session_state.seg_operacion_exitosa = True
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"No se guardaron los cambios: {exc}")
+            else:
+                st.caption("La edición está reservada a administradores documentales de SETF.")
+
+    with tab_individual:
+        if not _seg_puede_editar():
+            st.info("La captura requiere autorización de administración documental SETF.")
+        else:
+            with st.container(key="seg_nuevo_tarjeta", border=False):
+                st.markdown(
+                    '<div class="seg-nuevo-heading">＋ Registrar nuevo documento</div>'
+                    '<div class="seg-nuevo-description">Completa los datos de la correspondencia recibida. '
+                    'Los campos marcados con * son obligatorios.</div>'
+                    '<div class="seg-nuevo-divider"></div>',
+                    unsafe_allow_html=True,
+                )
+                with st.form("seg_nuevo_registro", clear_on_submit=True):
+                    no = st.text_input(
+                        "No. de Oficio recibido *",
+                        placeholder="Ej. AIFA-ITEyPF-2026-123",
+                    )
+                    from datetime import date as _fecha_seg
+                    fecha = st.date_input(
+                        "Fecha de recepción *", value=_fecha_seg.today(), format="DD/MM/YYYY"
+                    )
+                    asunto = st.text_area(
+                        "Asunto *", height=95,
+                        placeholder="Describe brevemente el asunto del documento recibido...",
+                    )
+                    c_estado, c_proyecto = st.columns(2, gap="medium")
+                    with c_estado:
+                        estatus = st.text_input("Estatus", value="Seguimiento")
+                    with c_proyecto:
+                        proyecto = st.selectbox(
+                            "Proyecto", ["— Capturar otro —", *proyectos],
+                            key="seg_nuevo_proyecto_lista"
+                        )
+                        proyecto_otro = st.text_input(
+                            "Otro proyecto", key="seg_nuevo_proyecto_otro",
+                            placeholder="Indica el nombre del proyecto si es nuevo",
+                        )
+                    comentarios = st.text_area(
+                        "Comentarios / observaciones", height=75,
+                        placeholder="Observaciones adicionales (opcional)",
+                    )
+                    st.markdown(
+                        '<div class="seg-nuevo-divider"></div>',
+                        unsafe_allow_html=True,
+                    )
+                    enlace_drive = st.text_input(
+                        "Enlace del documento en Google Drive (opcional)",
+                        placeholder="https://drive.google.com/file/d/.../view",
+                        help="Copia el enlace de compartir del documento. No se subirá ningún archivo; "
+                             "el número de oficio quedará vinculado al enlace en Google Sheets.",
+                    )
+                    st.markdown(
+                        '<div class="seg-nuevo-ayuda">'
+                        '<b>¿Cómo funciona?</b> En Google Drive, elige '
+                        '<b>Compartir → Copiar enlace</b> y pégalo aquí. '
+                        'Al guardar, en Google Sheets <b>el texto del número de oficio</b> '
+                        'quedará como hipervínculo al archivo. En la plataforma también '
+                        'podrás abrirlo desde el nombre del oficio o desde <b>Abrir documento</b>. '
+                        'El acceso depende de los permisos del archivo en Drive.'
+                        '</div>', unsafe_allow_html=True,
+                    )
+                    crear = st.form_submit_button(
+                        "Guardar correspondencia", type="primary", use_container_width=True
+                    )
+            if crear:
+                try:
+                    proyecto_final = (proyecto_otro.strip()
+                                      if proyecto == "— Capturar otro —" else proyecto)
+                    asignados, ya_existentes = _seg_registrar_lote(
+                        [[no, fecha, asunto, estatus, proyecto_final, comentarios]],
+                        enlace_nuevo=enlace_drive,
+                    )
+                    st.session_state.seg_operacion_exitosa = True
+                    st.session_state.seg_ultimo_codigo = (
+                        f"{', '.join(asignados)} · Documento vinculado al oficio"
+                        if asignados and str(enlace_drive or "").strip()
+                        else (", ".join(asignados) if asignados else
+                              "Ya existía una coincidencia exacta; no se duplicó ni modificó el registro")
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"No se pudo guardar: {exc}")
+            if st.session_state.get("seg_ultimo_codigo"):
+                st.success("Registro(s): " + st.session_state.pop("seg_ultimo_codigo"))
+
+    with tab_masivo:
+        if not _seg_puede_editar():
+            st.info("La carga masiva requiere autorización de administración documental SETF.")
+        else:
+            st.markdown("**Importar varios documentos en una operación**")
+            st.caption("Adjunta un Excel/CSV o pega filas copiadas desde Excel. "
+                       "Puedes incluir los encabezados; la plataforma asignará nuevos códigos SETF-SEG.")
+            modo = st.radio("Origen de los datos", ["Archivo Excel / CSV", "Pegar desde Excel"],
+                             horizontal=True, key="seg_origen_importacion")
+            fuente_tabla = None
+            if modo == "Archivo Excel / CSV":
+                archivo = st.file_uploader("Archivo", type=["xlsx", "csv"],
+                                            key="seg_archivo_importacion")
+                if archivo is not None:
+                    try:
+                        fuente_tabla = _seg_leer_archivo_carga(archivo)
+                    except Exception as exc:
+                        st.error(f"No se pudo interpretar el archivo: {exc}")
+            else:
+                pegado = st.text_area("Pega seis columnas: No. de Oficio, Fecha, Asunto, "
+                                      "Estatus, Proyecto, Observaciones", key="seg_pegado",
+                                      height=150)
+                if pegado.strip():
+                    import csv, io
+                    try:
+                        fuente_tabla = list(csv.reader(io.StringIO(pegado), delimiter="\t"))
+                    except Exception as exc:
+                        st.error(f"No se pudo leer el texto: {exc}")
+            if fuente_tabla is not None:
+                try:
+                    candidatos = _seg_preparar_masivo(fuente_tabla)
+                    validos, omitidos = _seg_probar_importacion(candidatos, registros)
+                    st.markdown(f"**{len(validos)} documentos nuevos** · "
+                                f"{len(omitidos)} coincidencias exactas omitidas")
+                    if validos:
+                        st.dataframe(pd.DataFrame(validos, columns=_SEGUIMIENTO_CAMPOS[1:]),
+                                     hide_index=True, use_container_width=True, height=260)
+                        st.caption("Los códigos mostrados se asignan al guardar con una lectura fresca. "
+                                   "La importación no reutiliza números de control provenientes del archivo.")
+                        confirmar = st.checkbox("Revisé los registros y confirmo esta carga",
+                                                key="seg_confirmacion_masiva")
+                        if st.button(f"Guardar {len(validos)} documentos", type="primary",
+                                     disabled=not confirmar, key="seg_guardar_masivo"):
+                            try:
+                                claves, saltados = _seg_registrar_lote(validos)
+                                st.session_state.seg_ultimo_codigo = (
+                                    f"{claves[0]} – {claves[-1]}" if claves else "Sin registros nuevos")
+                                st.session_state.seg_operacion_exitosa = True
+                                st.rerun()
+                            except Exception as exc:
+                                st.error("No se confirmó el guardado. Verifica la pestaña Seguimiento "
+                                         f"antes de volver a intentar: {exc}")
+                    elif candidatos:
+                        st.info("Todos los documentos ya están registrados con el mismo número, "
+                                "fecha, asunto y proyecto. No se duplicarán.")
+                except Exception as exc:
+                    st.error(f"Corrige la importación: {exc}")
+
+
 # La portada SETF conserva íntegra su interfaz original.
 # Solo las subáreas utilizan el encabezado, la navegación horizontal y la campana.
 if (
     _area_activa_validada() == "setf"
     and st.session_state.menu_activo in (
-        "oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones"
+        "oficios", "pendientes", "urgentes", "firmados", "minutas", "reuniones", "seguimiento"
     )
 ):
     _setf_barra_superior()
+
+    # V13.3 · Compensación visual moderada e independiente por módulo SETF.
+    # La cabecera fija ya está reservada en la función _setf_barra_superior().
+    # V13.2 subía los módulos 70–156px y hacía que algunos héroes tocaran
+    # la barra. Aquí se respeta un respiro visual de aprox. 28–40px en el
+    # ancho de escritorio utilizado en las pruebas, conservando el flujo
+    # normal entre hero, métricas, filtros y tablas. Ningún contenido se
+    # posiciona como absolute o fixed. Pendientes permanece intacto.
+    _setf_separacion_por_modulo = {
+        "oficios": 100,
+        "urgentes": 42,
+        "seguimiento": 118,
+        "firmados": 110,
+        "minutas": 112,
+        "reuniones": 98,
+    }
+    _modulo_espaciado = st.session_state.menu_activo
+    if _modulo_espaciado in _setf_separacion_por_modulo:
+        _recorte_escritorio = _setf_separacion_por_modulo[_modulo_espaciado]
+        _recorte_tableta = round(_recorte_escritorio * 0.45)
+        st.markdown(f"""<style>
+        /* Solo el módulo activo. El ajuste opera sobre un marcador vacío
+           ANTERIOR al contenido: todos sus bloques mantienen el flujo.
+           No se aplica a Pendientes, Inicio ni Diseño Geométrico. */
+        @media (min-width: 1100px) {{
+            body [data-testid="stAppViewContainer"]
+              [data-testid="stMainBlockContainer"]:has(.st-key-setf_header_superior)
+              [data-testid="stElementContainer"]:has(.setf-ajuste-v133) {{
+                margin-top: -{_recorte_escritorio}px !important;
+            }}
+        }}
+        @media (min-width: 650px) and (max-width: 1099px) {{
+            body [data-testid="stAppViewContainer"]
+              [data-testid="stMainBlockContainer"]:has(.st-key-setf_header_superior)
+              [data-testid="stElementContainer"]:has(.setf-ajuste-v133) {{
+                margin-top: -{_recorte_tableta}px !important;
+            }}
+        }}
+        @media (max-width: 649px) {{
+            body [data-testid="stAppViewContainer"]
+              [data-testid="stMainBlockContainer"]:has(.st-key-setf_header_superior)
+              [data-testid="stElementContainer"]:has(.setf-ajuste-v133) {{
+                margin-top: 0 !important;
+            }}
+        }}
+        .setf-ajuste-v133 {{height:0!important;min-height:0!important;}}
+        </style><div class="setf-ajuste-v133" aria-hidden="true"></div>""",
+                    unsafe_allow_html=True)
 
 if st.session_state.menu_activo == "home":
     # Portada de Diseño Geométrico con el mismo lenguaje visual del selector de áreas.
@@ -15300,7 +18678,7 @@ if st.session_state.menu_activo == "home":
        font-size:24px;box-shadow:0 5px 14px rgba(9,28,44,.23);}}
     .home-institutional-name {{font-size:21px;font-weight:800;color:#ffffff;margin-top:12px;line-height:1.2;}}
     .home-institutional-description {{font-size:14px;color:#d2e0e6;line-height:1.4;margin-top:11px;}}
-    [class*="st-key-home_oficios"] button,[class*="st-key-home_diseno"] button,[class*="st-key-home_reuniones"] button {{
+    [class*="st-key-home_oficios"] button,[class*="st-key-home_diseno"] button,[class*="st-key-home_reuniones"] button,[class*="st-key-home_seguimiento"] button {{
        min-height:43px!important;border-radius:9px!important;font-size:13px!important;
        font-weight:750!important;margin-top:3px!important;
     }}
@@ -15310,6 +18688,8 @@ if st.session_state.menu_activo == "home":
     [class*="st-key-home_diseno"] button:hover {{background:#397379!important;color:#fff!important;}}
     [class*="st-key-home_reuniones"] button {{background:#23566b!important;color:white!important;border:1px solid #79a3aa!important;}}
     [class*="st-key-home_reuniones"] button:hover {{background:#32758a!important;color:#fff!important;}}
+    [class*="st-key-home_seguimiento"] button {{background:#27616b!important;color:white!important;border:1px solid #7ca3a3!important;}}
+    [class*="st-key-home_seguimiento"] button:hover {{background:#347882!important;color:white!important;}}
     .home-institutional-footer {{text-align:center;font-size:11px;color:#637585;margin-top:5px;}}
     /* Encabezado y tarjetas visibles sin desplazamiento a tamaño de escritorio. */
     [data-testid="stAppViewContainer"]:has(.home-institutional-marker) {{overflow-y:auto!important;}}
@@ -15384,11 +18764,11 @@ if st.session_state.menu_activo == "home":
       <div class="home-institutional-subtitle">Elige el módulo que deseas consultar.</div>
      </div>"""), unsafe_allow_html=True)
 
-    # SETF tiene tres entradas reales: Oficios, Reuniones y Módulo de planos.
+    # SETF incluye Seguimiento de correspondencia además de los módulos actuales.
     # El home de Diseño Geométrico conserva su diseño de dos tarjetas.
     if _area_activa_validada() == "setf":
-        _, col_oficios, col_reuniones, col_ingenieria, _ = st.columns(
-            [.3, 4.8, 4.8, 4.8, .3], gap="medium")
+        _, col_oficios, col_reuniones, col_seguimiento, col_ingenieria, _ = st.columns(
+            [.15, 4.0, 4.0, 4.0, 4.0, .15], gap="small")
     else:
         _, col_oficios, col_ingenieria, _ = st.columns([.4, 4.8, 4.8, .4], gap="large")
     with col_oficios:
@@ -15415,6 +18795,17 @@ if st.session_state.menu_activo == "home":
               </div></div>""", unsafe_allow_html=True)
             if st.button("Ingresar a Gestión de reuniones  →", key="home_reuniones", use_container_width=True):
                 navegar_a("reuniones")
+    if _area_activa_validada() == "setf":
+        with col_seguimiento:
+            st.markdown("""<div class="home-institutional-card">
+                <div class="home-institutional-photo" style="background:linear-gradient(120deg,#315c66,#577a7a)">
+                  <div class="home-institutional-status">▤ &nbsp; CORRESPONDENCIA</div></div>
+                <div class="home-institutional-content"><div class="home-institutional-icon">▤</div>
+                  <div class="home-institutional-name">Seguimiento</div>
+                  <div class="home-institutional-description">Oficios recibidos sin trámite, registro físico y cargas masivas.</div>
+                </div></div>""", unsafe_allow_html=True)
+            if st.button("Ingresar a Seguimiento  →", key="home_seguimiento", use_container_width=True):
+                navegar_a("seguimiento")
     with col_ingenieria:
         # SETF tiene un Módulo de planos visual; su gestión funcional queda para otra etapa.
         # En Diseño Geométrico se conserva Ingeniería de detalle sin modificaciones.
@@ -17556,6 +20947,110 @@ div[class*="st-key-revisor_expediente_"] {
         }
         </style>""", unsafe_allow_html=True)
     mostrar_mis_pendientes()
+    # Pendientes conserva sus estilos documentales, pero no debe alterar los
+    # controles del encabezado fijo. Esta regla se inyecta al final para
+    # prevalecer sobre los selectores antiguos de .pend-hero (muy amplios).
+    if _area_activa_validada() == "setf":
+        st.markdown("""<style>
+        /* V13.1 · SOLO PENDIENTES: eliminar la franja vacía entre la
+           navegación fija y el título Centro de pendientes. Movemos el
+           primer elemento del flujo, no el encabezado, y conservamos la
+           misma distancia en Mis pendientes y Pendientes de la mesa. */
+        @media (min-width: 1100px) {
+          body [data-testid="stAppViewContainer"]
+            [data-testid="stMainBlockContainer"]:has(.setf-pend-switch-title)
+            [data-testid="stElementContainer"]:has(.setf-pend-switch-title) {
+              margin-top: -58px !important;
+          }
+        }
+        @media (min-width: 650px) and (max-width: 1099px) {
+          body [data-testid="stAppViewContainer"]
+            [data-testid="stMainBlockContainer"]:has(.setf-pend-switch-title)
+            [data-testid="stElementContainer"]:has(.setf-pend-switch-title) {
+              margin-top: -34px !important;
+          }
+        }
+        @media (max-width: 649px) {
+          body [data-testid="stAppViewContainer"]
+            [data-testid="stMainBlockContainer"]:has(.setf-pend-switch-title)
+            [data-testid="stElementContainer"]:has(.setf-pend-switch-title) {
+              margin-top: 0 !important;
+          }
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar button,
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar button[kind="secondary"],
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar [data-testid="stBaseButton-secondary"] {
+            background:transparent!important;
+            background-color:transparent!important;
+            color:#f1f5f9!important;
+            -webkit-text-fill-color:#f1f5f9!important;
+            border:1px solid transparent!important;
+            border-radius:7px!important;
+            box-shadow:none!important;
+            height:40px!important;
+            min-height:40px!important;
+            max-height:40px!important;
+            padding:5px clamp(3px,.38vw,6px)!important;
+            font-weight:650!important;
+            font-size:clamp(10.5px,.78vw,12px)!important;
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar button *,
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar button[kind="secondary"] * {
+            color:#f1f5f9!important;
+            -webkit-text-fill-color:#f1f5f9!important;
+            background:transparent!important;
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar button:hover {
+            color:#ffffff!important;
+            background:rgba(255,255,255,.095)!important;
+            border-color:rgba(221,181,109,.55)!important;
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar
+          [class*="st-key-setf_nav_ACTIVA_"] button,
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar
+          [class*="st-key-setf_nav_ACTIVA_"] button[kind="secondary"] {
+            color:#ffffff!important;
+            -webkit-text-fill-color:#ffffff!important;
+            background:linear-gradient(180deg,#b39a6a 0%,#93774a 100%)!important;
+            border:1px solid rgba(237,203,143,.68)!important;
+            border-radius:7px!important;
+            box-shadow:inset 0 -2px 0 #e5c785,0 3px 8px rgba(0,0,0,.12)!important;
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior .st-key-setf_navbar
+          [class*="st-key-setf_nav_ACTIVA_"] button * {
+            color:#ffffff!important;
+            -webkit-text-fill-color:#ffffff!important;
+            background:transparent!important;
+        }
+        /* La campana y el botón de usuario también deben mantener su estilo. */
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior [class*="st-key-setf_campana_toggle"] button,
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior [data-testid="stPopover"] > button {
+            color:#f2f5f8!important;
+            -webkit-text-fill-color:#f2f5f8!important;
+            background:transparent!important;
+            border:1px solid transparent!important;
+            height:36px!important;
+            min-height:36px!important;
+            border-radius:6px!important;
+        }
+        body .stMainBlockContainer:has(.pend-hero)
+          .st-key-setf_header_superior [data-testid="stPopover"] > button * {
+            color:#f2f5f8!important;
+            -webkit-text-fill-color:#f2f5f8!important;
+            background:transparent!important;
+        }
+        </style>""", unsafe_allow_html=True)
 
 elif st.session_state.menu_activo == "oficios":
 
@@ -20378,6 +23873,9 @@ elif st.session_state.menu_activo == "minutas":
 
 elif st.session_state.menu_activo == "reuniones":
     _modulo_reuniones_setf()
+
+elif st.session_state.menu_activo == "seguimiento":
+    _modulo_seguimiento_setf()
 
 elif st.session_state.menu_activo == "diseno":
     if st.button("← Volver al Menú Principal", key="volver_diseno"):
