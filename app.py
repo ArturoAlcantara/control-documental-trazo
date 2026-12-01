@@ -8359,6 +8359,8 @@ def _setf_vista_pendientes_generales():
     .setf-mesa-bottom-title {font-size:11px;letter-spacing:1.7px;font-weight:850;
       color:#8a6844;border-left:3px solid #c59b5d;padding:4px 12px;
       margin:18px 0 12px;}
+    .setf-mesa-section-gap {height:12px;}
+    .setf-mesa-inner-gap {height:12px;}
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_carga"]) {
       gap:16px!important;align-items:stretch!important;
@@ -8370,12 +8372,25 @@ def _setf_vista_pendientes_generales():
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_word"]) {
-      align-items:stretch!important;
+      gap:16px!important;align-items:stretch!important;
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_docpanel_word"])
       > :is([data-testid="stColumn"],[data-testid="column"]) {
       min-width:0!important;display:flex!important;flex-direction:column!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_word"],
+    [class*="st-key-setf_mesa_docpanel_historial"],
+    [class*="st-key-setf_mesa_docpanel_carga"] {
+      margin:0!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_word"] > div,
+    [class*="st-key-setf_mesa_docpanel_historial"] > div,
+    [class*="st-key-setf_mesa_docpanel_carga"] > div,
+    [class*="st-key-setf_mesa_panel_directorio"] > div,
+    [class*="st-key-setf_mesa_panel_detalle"] > div {
+      width:100%!important;
+      min-width:0!important;
     }
     [class*="st-key-setf_mesa_docpanel_carga"] [data-testid="stFileUploader"] {
       width:100%!important;
@@ -8445,7 +8460,8 @@ def _setf_vista_pendientes_generales():
         valor = str(valor).strip()
         return valor or predeterminado
 
-    directorio_col, expediente_col = st.columns([1.16, 1.84], gap="medium", vertical_alignment="top")
+    st.markdown('<div class="setf-mesa-section-gap"></div>', unsafe_allow_html=True)
+    directorio_col, expediente_col = st.columns([1.02, 1.98], gap="large", vertical_alignment="top")
     with directorio_col:
         with st.container(key="setf_mesa_panel_directorio"):
             st.markdown(
@@ -8463,44 +8479,47 @@ def _setf_vista_pendientes_generales():
             with col_est:
                 estado = st.selectbox("Estado", ["Todos", *sorted(activos)], key="setf_gral_estado")
             if elegido != "Todos":
-                df = df.loc[df["Responsable"].fillna("").astype(str).str.strip() == elegido]
+                df = df[df["Responsable"].fillna("").astype(str).str.strip() == elegido]
             if estado != "Todos":
-                df = df.loc[df["Estatus"].fillna("").astype(str).str.strip() == estado]
+                df = df[df["Estatus"].fillna("").astype(str).str.strip() == estado]
             if buscar.strip():
-                columnas = [c for c in ("Folio", "No. de oficio", "Asunto", "Proyecto", "Responsable") if c in df.columns]
-                consulta = normalizar_texto(buscar)
-                df = df.loc[df[columnas].fillna("").astype(str).apply(
-                    lambda fila: any(consulta in normalizar_texto(campo) for campo in fila), axis=1,
-                )]
+                patron = normalizar_texto(buscar)
+                mascara = pd.Series(False, index=df.index)
+                for campo in ["Folio", "No. de oficio", "Asunto", "Responsable", "Proyecto"]:
+                    if campo in df.columns:
+                        mascara |= df[campo].fillna("").astype(str).map(normalizar_texto).str.contains(patron, regex=False)
+                df = df[mascara]
             if df.empty:
                 st.info("No hay expedientes que coincidan con los filtros.")
                 return
-            # Un directorio con 10, 30 o 100 expedientes nunca expande toda
-            # la página. La paginación es local; no dispara consultas extra.
+            opciones = list(zip(df["Folio"].astype(str).str.strip(), df["No. de oficio"].astype(str).str.strip()))
+            seleccionada = st.session_state.get("setf_mesa_expediente_seleccionado")
+            if seleccionada not in opciones:
+                seleccionada = opciones[0]
+                st.session_state["setf_mesa_expediente_seleccionado"] = seleccionada
             por_pagina = 5
-            paginas = (len(df) + por_pagina - 1) // por_pagina
-            if paginas > 1:
-                pagina_guardada = st.session_state.get("setf_mesa_pagina", 1)
-                if pagina_guardada not in range(1, paginas + 1):
-                    st.session_state["setf_mesa_pagina"] = 1
-                pagina = st.selectbox(
-                    "Página del directorio", list(range(1, paginas + 1)),
-                    key="setf_mesa_pagina", format_func=lambda n: f"Página {n} de {paginas}",
-                )
+            total_paginas = max(1, (len(opciones) + por_pagina - 1) // por_pagina)
+            pagina_actual = int(st.session_state.get("setf_mesa_pagina", 1) or 1)
+            pagina_actual = max(1, min(total_paginas, pagina_actual))
+            if total_paginas > 1:
+                barra_pag, _, badge_pag = st.columns([0.62, 0.08, 0.30], gap="small")
+                with barra_pag:
+                    pagina = st.select_slider(
+                        "Página",
+                        options=list(range(1, total_paginas + 1)),
+                        value=pagina_actual,
+                        key="setf_mesa_pagina",
+                    )
+                with badge_pag:
+                    st.caption(f"Página {pagina_actual} de {total_paginas}")
             else:
                 pagina = 1
-                # La clave pertenece a un widget que ya no se muestra.
-                st.session_state.pop("setf_mesa_pagina", None)
-            visible = df.iloc[(pagina - 1) * por_pagina: pagina * por_pagina]
-            # Selección estable por identificadores de expediente, no por índice de visualización.
-            claves_visibles = []
-            for _, oficio in visible.iterrows():
-                claves_visibles.append((texto_campo(oficio, "Folio", ""), texto_campo(oficio, "No. de oficio", "")))
-            seleccionada = st.session_state.get("setf_mesa_expediente_seleccionado")
-            if seleccionada not in claves_visibles:
-                seleccionada = claves_visibles[0]
+                st.session_state["setf_mesa_pagina"] = 1
+            inicio = (pagina - 1) * por_pagina
+            fin = inicio + por_pagina
+            pagina_df = df.iloc[inicio:fin]
             with st.container(key="setf_mesa_lista_expedientes"):
-                for _, oficio in visible.iterrows():
+                for _, oficio in pagina_df.iterrows():
                     folio = texto_campo(oficio, "Folio", "")
                     numero = texto_campo(oficio, "No. de oficio", "")
                     asunto = texto_campo(oficio, "Asunto", "Sin asunto registrado")
@@ -8532,7 +8551,8 @@ def _setf_vista_pendientes_generales():
                 unsafe_allow_html=True,
             )
 
-    # Lado derecho: solo el expediente seleccionado, no decenas de fichas expandidas.
+    # Lado derecho: detalle limpio, con tarjetas separadas para evitar que el
+    # contenido se amontone cuando hay varios expedientes en el directorio.
     with expediente_col:
         actual = df.loc[
             (df["Folio"].fillna("").astype(str).str.strip() == seleccionada[0])
@@ -8541,8 +8561,6 @@ def _setf_vista_pendientes_generales():
         if actual.empty:
             st.info("Selecciona un expediente del directorio.")
             return
-        # No consultar BORRADORES mientras se escriben filtros o se cambia de ficha.
-        # Se reutiliza la caché SETF de 30 segundos cuando hay expediente seleccionado.
         try:
             borradores = _setf_borradores_compartidos()
             word_disponible = True
@@ -8558,7 +8576,6 @@ def _setf_vista_pendientes_generales():
         estatus = texto_campo(oficio, "Estatus", "Sin estado")
         token = hashlib.sha1(f"{folio}|{numero}".encode("utf-8")).hexdigest()[:12]
         ultimo = _setf_ultimo_word_enviado(folio, numero, borradores) if word_disponible else None
-        # Solo la vista de un expediente consulta el historial; 25 s de caché existente.
         try:
             eventos = _leer_registros_eventos_por_area("setf")
             recientes = _setf_entregas_mesa_recientes(folio, numero, eventos)
@@ -8587,48 +8604,44 @@ def _setf_vista_pendientes_generales():
                     for k, v in metadatos
                 ) + '</div>', unsafe_allow_html=True,
             )
-            # Parte superior: únicamente identificación y documento oficial.
-            # No forzamos el historial ni el formulario dentro de este panel.
-            with st.container(key="setf_mesa_docpanel_word"):
-                st.markdown(
-                    '<div class="setf-mesa-caja-titulo"><span>▣</span>'
-                    '<b>Último documento Word enviado</b></div>', unsafe_allow_html=True,
-                )
-                if not word_disponible:
-                    st.caption("Información Word temporalmente no disponible.")
-                elif ultimo:
-                    st.caption(
-                        "Archivo: " + Path(str(ultimo.get("Nombre") or "oficio.docx")).name
-                        + " · Versión " + str(ultimo.get("Version") or "—")
+            st.markdown('<div class="setf-mesa-bottom-title">DOCUMENTO OFICIAL Y ENTREGAS COMPARTIDAS</div>', unsafe_allow_html=True)
+            word_col, hist_col = st.columns([1.02, 0.98], gap="medium", vertical_alignment="top")
+            with word_col:
+                with st.container(key="setf_mesa_docpanel_word"):
+                    st.markdown(
+                        '<div class="setf-mesa-caja-titulo"><span>▣</span>'
+                        '<b>Último documento Word enviado</b></div>', unsafe_allow_html=True,
                     )
-                    drive_id = str(ultimo.get("Drive ID") or "").strip()
-                    if re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
-                        st.link_button(
-                            "Ver documento en Drive ↗",
-                            f"https://drive.google.com/file/d/{drive_id}/view",
-                            use_container_width=True,
+                    if not word_disponible:
+                        st.caption("Información Word temporalmente no disponible.")
+                    elif ultimo:
+                        st.caption(
+                            "Archivo: " + Path(str(ultimo.get("Nombre") or "oficio.docx")).name
+                            + " · Versión " + str(ultimo.get("Version") or "—")
                         )
-                if word_disponible:
-                    _setf_documento_compartido(
-                        folio, numero, borradores, token, mostrar_titulo=False,
+                        drive_id = str(ultimo.get("Drive ID") or "").strip()
+                        if re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+                            st.link_button(
+                                "Ver documento en Drive ↗",
+                                f"https://drive.google.com/file/d/{drive_id}/view",
+                                use_container_width=True,
+                            )
+                    if word_disponible:
+                        _setf_documento_compartido(
+                            folio, numero, borradores, token, mostrar_titulo=False,
+                        )
+                    st.caption("Las versiones oficiales y autorizaciones conservan su proceso de revisión.")
+            with hist_col:
+                with st.container(key="setf_mesa_docpanel_historial"):
+                    _setf_panel_entrega_mesa(
+                        folio, numero, responsable, token, seccion="historial", recientes=recientes,
                     )
-                st.caption("Las versiones oficiales y autorizaciones conservan su proceso de revisión.")
 
-    # Zona secundaria a todo el ancho: misma altura de arranque y dos tarjetas
-    # independientes. Con 1, 10 o 50 expedientes mantiene un flujo predecible.
-    st.markdown('<div class="setf-mesa-bottom-title">ENTREGAS Y DOCUMENTOS COMPARTIDOS</div>',
-                unsafe_allow_html=True)
-    carga_col, historial_col = st.columns([1.2, 0.8], gap="medium", vertical_alignment="top")
-    with carga_col:
-        with st.container(key="setf_mesa_docpanel_carga"):
-            _setf_panel_entrega_mesa(
-                folio, numero, responsable, token, seccion="carga",
-            )
-    with historial_col:
-        with st.container(key="setf_mesa_docpanel_historial"):
-            _setf_panel_entrega_mesa(
-                folio, numero, responsable, token, seccion="historial", recientes=recientes,
-            )
+            st.markdown('<div class="setf-mesa-inner-gap"></div>', unsafe_allow_html=True)
+            with st.container(key="setf_mesa_docpanel_carga"):
+                _setf_panel_entrega_mesa(
+                    folio, numero, responsable, token, seccion="carga",
+                )
 
 
 def mostrar_mis_pendientes():
