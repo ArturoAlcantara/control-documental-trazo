@@ -8232,6 +8232,14 @@ def _setf_vista_pendientes_generales():
 
     # Únicamente afecta a Pendientes de la mesa; no toca la barra ni los demás módulos.
     st.markdown("""<style>
+    /* Se aprovecha el ancho disponible solo cuando la mesa está abierta.
+       En la portada de Pendientes y las demás secciones no se aplica. */
+    body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.setf-mesa-hero) {
+      width:100%!important;max-width:1520px!important;
+      padding-left:clamp(14px,1.6vw,26px)!important;
+      padding-right:clamp(14px,1.6vw,26px)!important;
+      box-sizing:border-box!important;
+    }
     .setf-mesa-hero {
       background:linear-gradient(105deg,#fdfdfd 0%,#f6f9fc 70%,#edf3f7 100%);
       border-left:4px solid #c99e53; border-radius:0 12px 12px 0;
@@ -8269,11 +8277,11 @@ def _setf_vista_pendientes_generales():
       box-shadow:0 5px 18px rgba(14,42,61,.06)!important;
       box-sizing:border-box!important;
     }
-    /* Igualar la altura exterior del directorio y la ficha sin alterar su contenido.
-       Los controles reales siguen siendo nativos de Streamlit. */
+    /* Los dos paneles parten de la misma altura y fluyen con su contenido.
+       No se fuerzan 540 px vacíos cuando solo existe un expediente. */
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_panel_directorio"]) {
-      align-items:stretch!important;
+      align-items:stretch!important;gap:16px!important;
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
       [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_mesa_panel_directorio"])
@@ -8282,8 +8290,25 @@ def _setf_vista_pendientes_generales():
     }
     .stMainBlockContainer:has(.setf-mesa-hero)
       [class*="st-key-setf_mesa_panel_directorio"] {
-      height:100%!important;min-height:540px!important;
+      min-width:0!important;height:100%!important;min-height:0!important;
     }
+    .stMainBlockContainer:has(.setf-mesa-hero)
+      [class*="st-key-setf_mesa_panel_detalle"] {
+      min-width:0!important;height:100%!important;min-height:0!important;
+    }
+    /* Cinco fichas como máximo por página; el scroll es interno al directorio.
+       Diez expedientes ocupan dos páginas, sin empujar los controles de carga. */
+    [class*="st-key-setf_mesa_lista_expedientes"] {
+      max-height:365px!important;overflow-y:auto!important;overflow-x:hidden!important;
+      border:1px solid #e2e9ee!important;background:#fbfdff!important;
+      border-radius:12px!important;padding:5px 8px!important;
+      scrollbar-color:#bdceda #f7fafc!important;
+      scrollbar-width:thin!important;
+    }
+    [class*="st-key-setf_mesa_lista_expedientes"] [class*="st-key-setf_mesa_reg_"] {
+      margin:5px 0!important;
+    }
+    .setf-mesa-directorio-pie {font-size:11px;color:#607889;margin-top:9px;line-height:1.4;}
     .setf-mesa-dir-title {display:flex;align-items:center;justify-content:space-between;
       gap:8px;color:#16364e;font-weight:800;font-size:18px;margin:2px 0 13px;}
     .setf-mesa-dir-title .contador {border-radius:99px;padding:5px 10px;background:#f8ebd2;color:#74542b;font-size:11px;white-space:nowrap;}
@@ -8319,7 +8344,11 @@ def _setf_vista_pendientes_generales():
     }
     [class*="st-key-setf_mesa_docpanel_word"],
     [class*="st-key-setf_mesa_docpanel_historial"] {
-      min-height:230px!important;
+      min-height:230px!important;min-width:0!important;
+    }
+    [class*="st-key-setf_mesa_docpanel_historial"] {
+      max-height:300px!important;overflow-y:auto!important;overflow-x:hidden!important;
+      scrollbar-width:thin!important;scrollbar-color:#bdceda #f7fafc!important;
     }
     [class*="st-key-setf_mesa_docpanel_carga"] {
       min-height:0!important;margin-top:12px!important;
@@ -8351,9 +8380,10 @@ def _setf_vista_pendientes_generales():
     [class*="st-key-setf_mesa_panel_detalle"] [data-testid="stFormSubmitButton"] button {
       background:#0e4867!important;border-color:#0e4867!important;color:#fff!important;
       font-size:12px!important;border-radius:9px!important;min-height:38px!important;}
-    @media(max-width:1080px) {
+    @media(max-width:1280px) {
       .setf-mesa-det-meta {grid-template-columns:repeat(2,minmax(0,1fr));}
       .setf-mesa-hero h2 {font-size:23px!important;}
+      .setf-mesa-det-hero .nombre {font-size:18px!important;}
     }
     @media(max-width:760px) {
       .stMainBlockContainer:has(.setf-mesa-hero)
@@ -8402,7 +8432,7 @@ def _setf_vista_pendientes_generales():
         valor = str(valor).strip()
         return valor or predeterminado
 
-    directorio_col, expediente_col = st.columns([1.00, 1.72], gap="small", vertical_alignment="top")
+    directorio_col, expediente_col = st.columns([1.03, 1.97], gap="medium", vertical_alignment="top")
     with directorio_col:
         with st.container(key="setf_mesa_panel_directorio"):
             st.markdown(
@@ -8432,15 +8462,22 @@ def _setf_vista_pendientes_generales():
             if df.empty:
                 st.info("No hay expedientes que coincidan con los filtros.")
                 return
-            por_pagina = 7
+            # Un directorio con 10, 30 o 100 expedientes nunca expande toda
+            # la página. La paginación es local; no dispara consultas extra.
+            por_pagina = 5
             paginas = (len(df) + por_pagina - 1) // por_pagina
             if paginas > 1:
+                pagina_guardada = st.session_state.get("setf_mesa_pagina", 1)
+                if pagina_guardada not in range(1, paginas + 1):
+                    st.session_state["setf_mesa_pagina"] = 1
                 pagina = st.selectbox(
-                    "Página", list(range(1, paginas + 1)), key="setf_mesa_pagina",
-                    format_func=lambda n: f"{n} de {paginas}",
+                    "Página del directorio", list(range(1, paginas + 1)),
+                    key="setf_mesa_pagina", format_func=lambda n: f"Página {n} de {paginas}",
                 )
             else:
                 pagina = 1
+                # La clave pertenece a un widget que ya no se muestra.
+                st.session_state.pop("setf_mesa_pagina", None)
             visible = df.iloc[(pagina - 1) * por_pagina: pagina * por_pagina]
             # Selección estable por identificadores de expediente, no por índice de visualización.
             claves_visibles = []
@@ -8449,30 +8486,38 @@ def _setf_vista_pendientes_generales():
             seleccionada = st.session_state.get("setf_mesa_expediente_seleccionado")
             if seleccionada not in claves_visibles:
                 seleccionada = claves_visibles[0]
-            for _, oficio in visible.iterrows():
-                folio = texto_campo(oficio, "Folio", "")
-                numero = texto_campo(oficio, "No. de oficio", "")
-                asunto = texto_campo(oficio, "Asunto", "Sin asunto registrado")
-                responsable = texto_campo(oficio, "Responsable", "Sin asignar")
-                estatus = texto_campo(oficio, "Estatus", "Sin estado")
-                llave = (folio, numero)
-                token = hashlib.sha1(f"{folio}|{numero}".encode("utf-8")).hexdigest()[:12]
-                seleccion = llave == seleccionada
-                with st.container(key=f"setf_mesa_reg_{token}_{'seleccionado' if seleccion else 'normal'}"):
-                    st.markdown(
-                        f'<div class="setf-mesa-reg-nombre">▤ {html.escape(numero or folio)}</div>'
-                        f'<div class="setf-mesa-reg-meta">{html.escape(asunto)} · Folio: {html.escape(folio)}'
-                        f' · {html.escape(responsable)}</div>'
-                        f'<span class="setf-mesa-reg-badge">{html.escape(estatus)}</span>',
-                        unsafe_allow_html=True,
-                    )
-                    if st.button(
-                        "Seleccionado ✓" if seleccion else "Ver expediente →",
-                        key=f"setf_mesa_abrir_{token}", use_container_width=True,
-                        disabled=seleccion,
-                    ):
-                        st.session_state["setf_mesa_expediente_seleccionado"] = llave
-                        st.rerun()
+            with st.container(key="setf_mesa_lista_expedientes"):
+                for _, oficio in visible.iterrows():
+                    folio = texto_campo(oficio, "Folio", "")
+                    numero = texto_campo(oficio, "No. de oficio", "")
+                    asunto = texto_campo(oficio, "Asunto", "Sin asunto registrado")
+                    responsable = texto_campo(oficio, "Responsable", "Sin asignar")
+                    estatus = texto_campo(oficio, "Estatus", "Sin estado")
+                    llave = (folio, numero)
+                    token = hashlib.sha1(f"{folio}|{numero}".encode("utf-8")).hexdigest()[:12]
+                    seleccion = llave == seleccionada
+                    with st.container(key=f"setf_mesa_reg_{token}_{'seleccionado' if seleccion else 'normal'}"):
+                        st.markdown(
+                            f'<div class="setf-mesa-reg-nombre">▤ {html.escape(numero or folio)}</div>'
+                            f'<div class="setf-mesa-reg-meta">{html.escape(asunto)} · Folio: {html.escape(folio)}'
+                            f' · {html.escape(responsable)}</div>'
+                            f'<span class="setf-mesa-reg-badge">{html.escape(estatus)}</span>',
+                            unsafe_allow_html=True,
+                        )
+                        if st.button(
+                            "Seleccionado ✓" if seleccion else "Ver expediente →",
+                            key=f"setf_mesa_abrir_{token}", use_container_width=True,
+                            disabled=seleccion,
+                        ):
+                            st.session_state["setf_mesa_expediente_seleccionado"] = llave
+                            st.rerun()
+            inicio_pagina = (pagina - 1) * por_pagina + 1
+            fin_pagina = min(pagina * por_pagina, len(df))
+            st.markdown(
+                f'<div class="setf-mesa-directorio-pie">Mostrando {inicio_pagina}–{fin_pagina} '
+                f'de {len(df)} expedientes · Selecciona uno para consultar su detalle.</div>',
+                unsafe_allow_html=True,
+            )
 
     # Lado derecho: solo el expediente seleccionado, no decenas de fichas expandidas.
     with expediente_col:
