@@ -6421,6 +6421,237 @@ def _documentos_relacionados_revision_tte(oficio):
                     st.caption((documento.get("nombre") or "Oficio recibido") + " · Enlace pendiente")
 
 
+def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clave):
+    """Historial de revisión en tabla compacta: una acción por versión.
+
+    El PDF se localiza únicamente cuando el usuario abre una fila. Ningún
+    enlace o descarga requiere guardar de nuevo archivos en Drive, y los
+    movimientos siguen preservados en EVENTOS_BORRADORES.
+    """
+    import html
+
+    versiones = _borradores_expediente(folio, numero)
+    vigente = next((v for v in versiones
+                    if int(v.get("Version") or 0) == int(numero_vigente)), None)
+    anteriores = [v for v in versiones
+                  if int(v.get("Version") or 0) < int(numero_vigente)]
+    filas = [vigente or registro] + sorted(
+        anteriores, key=lambda v: int(v.get("Version") or 0), reverse=True)
+    if not filas:
+        st.caption("No hay versiones registradas.")
+        return
+
+    st.markdown("""<style>
+    /* Todo este estilo está limitado al historial de revisión de la Tte. */
+    [class*="st-key-tte_historial_panel_"] .tte-hist-tabla-cabecera {
+      display:grid;grid-template-columns:.80fr 2.65fr 1.15fr 1.55fr 1.48fr;
+      align-items:center;gap:9px;background:#edf3f8;color:#28455c;
+      border:1px solid #d7e3ed;border-radius:9px;padding:11px 13px;
+      margin:0 0 9px;font-size:11px;font-weight:850;letter-spacing:.12px;
+    }
+    [class*="st-key-tte_historial_panel_"] .tte-hist-celda {
+      font-size:12.5px;color:#243e54;line-height:1.35;min-width:0;
+      overflow-wrap:anywhere;
+    }
+    [class*="st-key-tte_historial_panel_"] .tte-hist-version {
+      color:#145784;font-size:14px;font-weight:850;
+    }
+    [class*="st-key-tte_historial_panel_"] .tte-hist-nombre {font-weight:750;color:#1c364e;}
+    [class*="st-key-tte_historial_panel_"] .tte-hist-estado {
+      display:inline-block;margin-top:5px;padding:3px 7px;border-radius:99px;
+      background:#e5f2ea;color:#246641;font-size:10px;font-weight:760;
+    }
+    [class*="st-key-tte_historial_panel_"] .tte-hist-estado.anterior {
+      background:#edf0f4;color:#5b7283;
+    }
+    [class*="st-key-tte_hist_fila_"] {
+      background:#fff!important;border:1px solid #e0e8ef!important;
+      border-radius:10px!important;padding:11px 13px!important;
+      margin:0 0 9px!important;box-shadow:none!important;
+    }
+    [class*="st-key-tte_hist_fila_"][class*="_abierta"] {
+      border-color:#8db0ca!important;background:#f8fbff!important;
+      box-shadow:0 3px 9px rgba(20,56,80,.05)!important;
+    }
+    [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"] {
+      align-items:center!important;gap:9px!important;
+    }
+    [class*="st-key-tte_hist_fila_"] [data-testid="stColumn"] {
+      min-width:0!important;
+    }
+    [class*="st-key-tte_hist_fila_"] button {
+      border:1px solid #b6cad9!important;background:#f4f9fc!important;
+      border-radius:8px!important;color:#1b5273!important;
+      font-size:11px!important;font-weight:750!important;min-height:36px!important;
+      padding:6px 8px!important;white-space:normal!important;
+    }
+    [class*="st-key-tte_hist_fila_"] button:hover {
+      background:#e8f2f9!important;border-color:#729db9!important;
+    }
+    [class*="st-key-tte_hist_archivos_"] {
+      border-top:1px solid #d5e3ee!important;padding:13px 3px 4px!important;
+      margin-top:11px!important;
+    }
+    [class*="st-key-tte_hist_archivos_"] .tte-hist-archivos-titulo {
+      color:#193b57;font-size:12px;font-weight:800;margin:0 0 10px;
+    }
+    [class*="st-key-tte_hist_archivos_"] a[data-testid="stLinkButton"] {
+      border-radius:8px!important;
+    }
+    [class*="st-key-tte_hist_archivos_"] [data-testid="stDownloadButton"] button {
+      background:#f8fafc!important;color:#254966!important;
+    }
+    [class*="st-key-tte_historial_panel_"] .tte-hist-instruccion {
+      color:#6a7d8d;font-size:11px;margin:6px 0 0;
+    }
+    @media(max-width:950px) {
+      [class*="st-key-tte_historial_panel_"] .tte-hist-tabla-cabecera {display:none;}
+      [class*="st-key-tte_historial_panel_"] .tte-hist-celda {font-size:11px;}
+      [class*="st-key-tte_hist_fila_"] {padding:9px!important;}
+    }
+    </style>""", unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="tte-hist-tabla-cabecera">'
+        '<span>Versión</span><span>Documento</span><span>Enviado por</span>'
+        '<span>Fecha</span><span>Abrir documento</span></div>',
+        unsafe_allow_html=True,
+    )
+
+    estado_clave = f"tte_hist_fila_abierta_{clave}"
+    for item in filas:
+        n = int(item.get("Version") or 0)
+        nombre = Path(str(item.get("Nombre") or "Documento Word")).name
+        fecha = str(item.get("Fecha registro") or "")[:16].replace("T", " · ")
+        remitente = str(item.get("Usuario") or "—")
+        id_word = str(item.get("Drive ID") or "").strip()
+        clave_fila = f"v{n:02d}_{hashlib.sha256(id_word.encode('utf-8')).hexdigest()[:9]}"
+        abierta = st.session_state.get(estado_clave) == clave_fila
+
+        with st.container(key=f"tte_hist_fila_{clave}_{clave_fila}_{'abierta' if abierta else 'cerrada'}"):
+            col_version, col_nombre, col_usuario, col_fecha, col_accion = st.columns(
+                [0.80, 2.65, 1.15, 1.55, 1.48], gap="small", vertical_alignment="center")
+            with col_version:
+                st.markdown(
+                    f'<div class="tte-hist-celda"><span class="tte-hist-version">V{n:02d}</span>'
+                    f'<div><span class="tte-hist-estado {"" if n == numero_vigente else "anterior"}">'
+                    f'{"Vigente" if n == numero_vigente else "Anterior"}</span></div></div>',
+                    unsafe_allow_html=True,
+                )
+            with col_nombre:
+                st.markdown(
+                    f'<div class="tte-hist-celda tte-hist-nombre" title="{html.escape(nombre, quote=True)}">'
+                    f'{html.escape(nombre)}</div>', unsafe_allow_html=True,
+                )
+            with col_usuario:
+                st.markdown(f'<div class="tte-hist-celda">{html.escape(remitente)}</div>',
+                            unsafe_allow_html=True)
+            with col_fecha:
+                st.markdown(f'<div class="tte-hist-celda">{html.escape(fecha or "—")}</div>',
+                            unsafe_allow_html=True)
+            with col_accion:
+                if st.button("Abrir documento", key=f"tte_hist_abrir_{clave}_{clave_fila}",
+                             use_container_width=True):
+                    st.session_state[estado_clave] = None if abierta else clave_fila
+                    st.rerun()
+
+            # Los accesos se muestran DENTRO de la fila elegida, no en un bloque
+            # inferior que duplica todo el historial para todas las versiones.
+            if abierta:
+                with st.container(key=f"tte_hist_archivos_{clave}_{clave_fila}"):
+                    st.markdown(
+                        f'<div class="tte-hist-archivos-titulo">Archivos de V{n:02d} · '
+                        f'{html.escape(nombre)}</div>', unsafe_allow_html=True)
+                    col_word, col_pdf = st.columns(2, gap="medium")
+                    with col_word:
+                        st.markdown("**Word editable (.docx)**")
+                        if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word):
+                            st.link_button("Abrir Word ↗",
+                                f"https://drive.google.com/file/d/{id_word}/view",
+                                use_container_width=True)
+                            if st.button("Preparar descarga Word",
+                                    key=f"tte_hist_preparar_word_{clave}_{clave_fila}",
+                                    use_container_width=True):
+                                try:
+                                    with st.spinner("Recuperando Word..."):
+                                        st.session_state[f"tte_hist_word_bytes_{clave}_{clave_fila}"] = (
+                                            _descargar_docx_drive(id_word))
+                                except Exception as error:
+                                    st.error("No se pudo recuperar Word: " + _mensaje_error_sheets(error))
+                            bytes_word = st.session_state.get(f"tte_hist_word_bytes_{clave}_{clave_fila}")
+                            if bytes_word:
+                                st.download_button("Descargar Word", data=bytes_word,
+                                    file_name=(nombre if nombre.lower().endswith(".docx") else nombre + ".docx"),
+                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    key=f"tte_hist_desc_word_{clave}_{clave_fila}", use_container_width=True)
+                        else:
+                            st.caption("Word no disponible para esta versión.")
+
+                    with col_pdf:
+                        st.markdown("**PDF de revisión (.pdf)**")
+                        archivo_pdf = None
+                        heredado = False
+                        try:
+                            if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word):
+                                archivo_pdf = _buscar_pdf_original_revision(folio, numero, item)
+                                if archivo_pdf is None:
+                                    archivo_pdf = _buscar_pdf_archivado(folio, numero, item)
+                                    heredado = archivo_pdf is not None
+                        except Exception as error:
+                            st.warning("No se pudo consultar el PDF: " + _mensaje_error_sheets(error))
+                        if archivo_pdf:
+                            id_pdf = str(archivo_pdf.get("id") or "")
+                            try:
+                                st.link_button("Ver PDF ↗", _enlace_pdf_drive(archivo_pdf),
+                                               use_container_width=True)
+                            except Exception as error:
+                                st.warning("Enlace PDF no disponible: " + str(error))
+                            if heredado:
+                                st.caption("PDF histórico convertido; verifica su formato antes de imprimir.")
+                            if st.button("Preparar descarga PDF",
+                                    key=f"tte_hist_preparar_pdf_{clave}_{clave_fila}",
+                                    use_container_width=True):
+                                try:
+                                    with st.spinner("Recuperando PDF..."):
+                                        st.session_state[f"tte_hist_pdf_bytes_{clave}_{clave_fila}"] = (
+                                            _descargar_pdf_privado(id_pdf))
+                                except Exception as error:
+                                    st.error("No se pudo recuperar PDF: " + _mensaje_error_sheets(error))
+                            bytes_pdf = st.session_state.get(f"tte_hist_pdf_bytes_{clave}_{clave_fila}")
+                            if bytes_pdf:
+                                st.download_button("Descargar PDF", data=bytes_pdf,
+                                    file_name=Path(str(archivo_pdf.get("name") or "documento.pdf")).name,
+                                    mime="application/pdf",
+                                    key=f"tte_hist_desc_pdf_{clave}_{clave_fila}", use_container_width=True)
+                                if st.toggle("Vista previa del PDF", value=False,
+                                             key=f"tte_hist_vista_pdf_{clave}_{clave_fila}"):
+                                    _mostrar_pdf_privado(bytes_pdf, f"tte_hist_visor_{clave}_{clave_fila}")
+                        else:
+                            st.caption("Esta versión no tiene un PDF asociado en Drive.")
+
+                    # Trazabilidad conservada; solo se consulta si se solicita.
+                    if st.toggle("Mostrar movimientos de esta versión", value=False,
+                                 key=f"tte_hist_movimientos_{clave}_{clave_fila}"):
+                        try:
+                            eventos = _eventos_expediente(folio, numero)
+                            agrupados, _ = _eventos_agrupados_por_version(eventos)
+                            movimientos = agrupados.get(n, [])
+                            if movimientos:
+                                _mostrar_movimientos_version(movimientos, n,
+                                                             dentro_de_detalle=True)
+                            else:
+                                st.caption("No hay movimientos asociados a esta versión.")
+                        except Exception as error:
+                            st.warning("No se pudieron consultar los movimientos: "
+                                       + _mensaje_error_sheets(error))
+
+    st.markdown(
+        '<p class="tte-hist-instruccion">Selecciona «Abrir documento» para consultar '
+        'el Word o PDF de una versión. Los archivos anteriores permanecen conservados.</p>',
+        unsafe_allow_html=True,
+    )
+
+
 def _panel_revision_tte(registro, oficio_relacionado=None):
     """Vista ligera exclusiva para la Tte.; conserva el flujo de Sheets/Drive."""
     import html
@@ -6741,41 +6972,13 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                     _botones_word_y_pdf(drive_id, nombre, f"tte_{folio}_{numero}_{version}",
                                         folio=folio, numero=numero, version=version)
 
-            # Historial independiente: sin sobrescribir versiones y sin nuevas
-            # llamadas a Sheets/Drive respecto al historial previo de la V14.3.
+            # Historial compacto en tabla. Los archivos de una versión se consultan
+            # solo si la Tte. pulsa "Abrir documento" en esa fila.
             with st.container(key=f"tte_historial_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>', unsafe_allow_html=True)
+                st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
+                            unsafe_allow_html=True)
                 try:
-                    versiones = _borradores_expediente(folio, numero)
-                    anteriores = [v for v in versiones if int(v.get("Version") or 0) < version]
-                    eventos = _eventos_expediente(folio, numero)
-                    vigencia = next((v for v in versiones if int(v.get("Version") or 0) == version), None)
-                    fila_actual = [vigencia or registro]
-                    filas_hist = fila_actual + sorted(anteriores,
-                        key=lambda v: int(v.get("Version") or 0), reverse=True)
-                    tabla = [
-                        '<div class="tte-version-scroll"><table class="tte-version-table">',
-                        '<thead><tr><th style="width:14%">Versión</th>'
-                        '<th>Documento</th><th style="width:23%">Enviado por</th>'
-                        '<th style="width:22%">Fecha</th></tr></thead><tbody>',
-                    ]
-                    for item in filas_hist:
-                        n = int(item.get("Version") or 0)
-                        nombre_hist = Path(str(item.get("Nombre") or "Documento Word")).name
-                        fecha_hist = str(item.get("Fecha registro") or "")[:16].replace("T", " · ")
-                        usuario_hist = str(item.get("Usuario") or "—")
-                        etiqueta = '<span class="tte-version-pill">Vigente</span>' if n == version else '<span class="tte-version-pill anterior">Anterior</span>'
-                        tabla.append(
-                            f'<tr><td class="ver">V{n:02d}</td>'
-                            f'<td>{html.escape(nombre_hist)}<div style="margin-top:5px">{etiqueta}</div></td>'
-                            f'<td>{html.escape(usuario_hist)}</td><td>{html.escape(fecha_hist)}</td></tr>'
-                        )
-                    tabla.append('</tbody></table></div>')
-                    st.markdown(''.join(tabla), unsafe_allow_html=True)
-                    with st.expander("Consultar archivos anteriores, PDF y movimientos", expanded=False):
-                        _mostrar_historial_pdf_por_version(
-                            folio, numero, anteriores, eventos, actual=vigencia,
-                        )
+                    _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
                 except Exception as error:
                     st.warning("Historial temporalmente no disponible: " + _mensaje_error_sheets(error))
 
