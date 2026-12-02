@@ -6434,189 +6434,123 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
     drive_id = str(registro.get("Drive ID", ""))
     clave = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{folio}_{numero}")
 
-    # Acabado institucional para la Tte.: títulos centrados y enmarcados.
-    # Esta hoja se inserta después del CSS general del tablero.
-    st.markdown("""
-    <style>
-    div[class*="st-key-tte_expediente_"] {
-        background:linear-gradient(145deg,#e6e7e7,#dadddf) !important;
-        border:1px solid #b9bdc0 !important;
-        border-left:4px solid #c39a56 !important;
-        border-radius:13px !important;
-        box-shadow:0 6px 20px rgba(39,40,39,.12) !important;
-    }
-    div[class*="st-key-tte_expediente_"] [data-testid="stFormSubmitButton"] button {
-        background:#484A49 !important;color:#fff !important;
-        border:1px solid #c49b59 !important;
-        border-left:4px solid #d5af70 !important;
-    }
-    div[class*="st-key-tte_expediente_"] [data-testid="stFormSubmitButton"] button:hover {
-        background:#5b5a55 !important;color:#fff !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
-    # Estilo de módulos segregados (únicamente revisión final de Alondra).
-    # Se coloca después de las hojas anteriores y usa claves de Streamlit.
-    st.markdown("""
-    <style>
-    /* Expediente principal: ligero aumento del límite entre oficios. */
+    # Estilos exclusivos del Centro de autorizaciones; sin afectar navegación.
+    # Un solo CSS ligero para todos los expedientes y sin nuevas dependencias.
+    st.markdown("""<style>
     .stMainBlockContainer div[class*="st-key-tte_expediente_"] {
-        background:linear-gradient(145deg,#F3EFE6,#EBE5D9)!important;
-        border:1px solid #BBA77F!important;
-        border-left:4px solid #BF9653!important;
-        border-radius:16px!important;
-        padding:16px 18px 14px!important;
-        margin-top:16px!important;
-        margin-bottom:42px!important;
-        box-shadow:0 13px 30px rgba(54,42,28,.13)!important;
+      background:#fffdfa !important;border:1px solid #decfbb !important;
+      border-left:4px solid #ba9050 !important;border-radius:16px !important;
+      padding:18px 20px 14px !important;margin:18px 0 24px !important;
+      box-shadow:0 6px 18px rgba(30,45,55,.09) !important;
+      height:auto !important;overflow:visible !important;
     }
-    /* PASO 01: mesa de consulta, salvia/gris cálido. */
-    .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] {
-        position:relative!important;
-        background:linear-gradient(135deg,#EBF0E9 0%,#F3F4ED 65%,#EDF0E6 100%)!important;
-        border:1.5px solid #9CAD91!important;
-        border-left:5px solid #70866A!important;
-        border-radius:13px!important;
-        padding:14px 16px 15px!important;
-        margin-top:15px!important;
-        margin-bottom:4px!important;
-        box-shadow:0 5px 14px rgba(58,81,57,.08)!important;
+    div[class*="st-key-tte_expediente_"] .tte-file-top {
+      background:linear-gradient(105deg,#0d314c,#124766) !important;
+      border-radius:12px !important;border:0 !important;
+      padding:13px 17px !important;margin:0 0 13px !important;
+      display:flex !important;align-items:center !important;flex-wrap:wrap !important;
     }
-    .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] [data-testid="stVerticalBlock"] {
-        gap:.55rem!important;
+    div[class*="st-key-tte_expediente_"] .tte-file-label {color:#f0c881 !important;font-weight:850 !important;}
+    div[class*="st-key-tte_expediente_"] .tte-file-chip {background:#ffefd0 !important;color:#754c12 !important;border:1px solid #dfbc78 !important;}
+    div[class*="st-key-tte_expediente_"] .tte-file-title {color:#132e44 !important;font-size:25px !important;line-height:1.25 !important;}
+    div[class*="st-key-tte_expediente_"] .tte-file-meta {font-size:12px !important;color:#5a6e7b !important;}
+    div[class*="st-key-tte_expediente_"] .tte-step-badge {background:#f6f2eb;border:1px solid #e1d1b9;border-radius:8px;padding:8px 10px;}
+    div[class*="st-key-tte_expediente_"] .tte-timeline {margin:14px 0 18px !important;gap:8px !important;padding:0 !important;border:0 !important;background:transparent !important;}
+    div[class*="st-key-tte_expediente_"] .tte-step {background:#f3f0eb !important;border:1px solid #ded6cc !important;border-radius:9px;padding:10px 6px !important;min-height:42px;}
+    div[class*="st-key-tte_expediente_"] .tte-step.done {background:#e8f3e7 !important;color:#285c34 !important;border-color:#b4cdb5 !important;}
+    div[class*="st-key-tte_expediente_"] .tte-step.current {background:#fff0cc !important;color:#72500c !important;border-color:#d4a64e !important;}
+    div[class*="st-key-tte_expediente_"] .tte-step.current span {background:#a87a24 !important;}
+
+    /* Vista documental: dos columnas independientes, no paneles encimados. */
+    .stMainBlockContainer [class*="st-key-tte_consulta_panel_"] {
+      background:#fff !important;border:1px solid #e0d9ce !important;
+      border-radius:13px !important;padding:16px !important;margin:0 !important;
+      min-width:0 !important;min-height:400px !important;
+      box-shadow:0 3px 11px rgba(24,42,56,.06) !important;
     }
+    .stMainBlockContainer [class*="st-key-tte_doc_principal_"] {
+      background:#fff !important;border:none !important;box-shadow:none !important;
+      padding:0 !important;margin:0 !important;min-width:0 !important;
+    }
+    .stMainBlockContainer [class*="st-key-tte_doc_relacionados_"] {
+      background:#fff !important;border:1px solid #e0d9ce !important;
+      border-radius:13px !important;padding:14px 15px !important;margin:0 0 14px !important;
+      box-shadow:0 3px 11px rgba(24,42,56,.05) !important;
+    }
+    .stMainBlockContainer [class*="st-key-tte_meta_panel_"] {
+      background:#fff !important;border:1px solid #e0d9ce !important;
+      border-radius:13px !important;padding:15px !important;margin:0 0 14px !important;
+      box-shadow:0 3px 11px rgba(24,42,56,.05) !important;
+    }
+    .tte-data-title {font-size:15px;font-weight:830;color:#18364a;border-bottom:1px solid #e6e1d9;padding:0 0 9px;margin-bottom:8px;}
+    .tte-data-item {display:grid;grid-template-columns:102px minmax(0,1fr);gap:9px;padding:7px 0;border-bottom:1px solid #f0eeea;font-size:12px;}
+    .tte-data-item:last-child {border:0;}
+    .tte-data-key {font-weight:720;color:#5a6c7a;}
+    .tte-data-value {font-weight:670;color:#223c4e;overflow-wrap:anywhere;}
+    .tte-side-label {font-size:11px;font-weight:850;letter-spacing:.9px;color:#8d6333;margin:3px 0 9px;}
     .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] .tte-document-line {
-        background:#FAFBF8!important;
-        border:1px solid #B7C5B0!important;
-        border-left:4px solid #748B6D!important;
-        padding:11px 13px!important;
-        margin:0 0 2px!important;
-        border-radius:9px!important;
+      background:#edf6eb !important;border:1px solid #bdd3b7 !important;border-left:4px solid #639267 !important;
+      border-radius:9px !important;padding:13px 14px !important;margin:10px 0 12px !important;
     }
-    .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] [data-testid="stExpander"] {
-        background:#FAFBF6!important;
-        border-color:#B4C1A8!important;
-        border-radius:9px!important;
+    .tte-module-heading {border-color:#e4e4df !important;margin-bottom:13px !important;}
+    .tte-module-icon {background:#f2e9d9 !important;color:#98702b !important;border-color:#e7d5b6 !important;}
+    .tte-module-overline {color:#947041 !important;}
+    .tte-module-copy strong, .tte-related-title strong {color:#18374d !important;}
+    .tte-related-title {border-bottom:1px solid #e5dfd4;padding-bottom:10px;margin:0 0 10px;}
+    .tte-related-title small {color:#647785 !important;}
+    div[class*="st-key-tte_doc_relacionados_"] [data-testid="stExpander"],
+    div[class*="st-key-tte_doc_principal_"] [data-testid="stExpander"] {
+      background:#fbfaf7 !important;border:1px solid #e1d8c8 !important;border-radius:9px !important;
     }
-    /* Consulta en dos paneles: Word/PDF (65%) y documentación asociada (35%). */
-    .stMainBlockContainer div[class*="st-key-tte_doc_principal_"] {
-        background:#FCFDFB!important;
-        border:1px solid #BAC9B6!important;
-        border-radius:11px!important;
-        padding:14px 15px!important;
-        box-shadow:0 3px 9px rgba(47,74,47,.045)!important;
-    }
-    .stMainBlockContainer div[class*="st-key-tte_doc_relacionados_"] {
-        background:#FFFEFB!important;
-        border:1px solid #D4C8B4!important;
-        border-radius:11px!important;
-        padding:14px 14px!important;
-        box-shadow:0 3px 9px rgba(71,61,45,.045)!important;
-    }
-    div[class*="st-key-tte_doc_relacionados_"] [data-testid="stExpander"] {
-        border:1px solid #D7DCD2!important;
-        border-radius:9px!important;
-        background:#FAFBF8!important;
-    }
-    .tte-related-title {
-        display:flex;flex-direction:column;gap:3px;
-        border-bottom:1px solid #DFE4DA;padding-bottom:11px;margin-bottom:8px;
-    }
-    .tte-related-title strong {
-        font-size:15px!important;color:#314939!important;line-height:1.35!important;
-    }
-    .tte-related-title small {
-        font-size:11px!important;color:#6D7A6D!important;line-height:1.45!important;
-    }
-    /* Secciones Word/PDF: que se lean como parte de consulta documental. */
-    .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] [class*="st-key-tte_doc_"] {
-        border-color:#AEB9A0!important;
-    }
-    .tte-module-heading {
-        display:flex;align-items:center;gap:13px;
-        margin:0 0 10px;position:relative;
-        padding-bottom:10px;border-bottom:1px solid #BECBB7;
-    }
-    .tte-module-icon {
-        display:flex;align-items:center;justify-content:center;flex:none;
-        width:36px;height:36px;border-radius:9px;
-        color:#4C6348;background:#DCE8D7;border:1px solid #A7BA9E;
-        font-size:20px;font-weight:700;
-    }
-    .tte-module-copy {display:flex;flex-direction:column;gap:2px;min-width:0;}
-    .tte-module-overline {
-        color:#607A5E!important;font-size:9px!important;font-weight:850!important;
-        letter-spacing:1.65px!important;
-    }
-    .tte-module-copy strong {
-        color:#304A36!important;font-size:16px!important;line-height:1.3!important;
-    }
-    .tte-module-copy small {
-        color:#617568!important;font-size:11px!important;line-height:1.45!important;
-    }
-    .tte-module-tag {
-        margin-left:auto;align-self:center;white-space:nowrap;
-        border:1px solid #ADBF9E;border-radius:20px;
-        background:#E1EADB;color:#4C6D4A;
-        font-size:9px;font-weight:850;letter-spacing:1px;padding:6px 9px;
-    }
-    .tte-stage-separator {
-        display:flex;align-items:center;gap:12px;
-        margin:18px 2px 13px;color:#99715E;
-        font-weight:800;font-size:9px;letter-spacing:1.35px;text-align:center;
-    }
-    .tte-stage-separator span {
-        height:1px;flex:1;min-width:15px;
-        background:linear-gradient(90deg,transparent,#BD9881,transparent);
-    }
-    /* PASO 02: una superficie deliberadamente distinta, durazno marfil. */
+    /* Dictamen dentro de barra lateral, limpio, sin márgenes negativos. */
     .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] {
-        background:linear-gradient(145deg,#FCF3ED,#F8EAE0)!important;
-        border:1.5px solid #C69B82!important;
-        border-left:5px solid #B6795B!important;
-        border-top:3px solid #BA8164!important;
-        border-radius:13px!important;
-        box-shadow:0 7px 17px rgba(117,70,49,.09)!important;
-        margin:0 0 11px!important;
-        padding:17px 18px 16px!important;
+      position:relative !important;background:#fffdfa !important;border:1px solid #d9c6ad !important;
+      border-left:3px solid #bc8d49 !important;border-radius:13px !important;
+      padding:15px !important;margin:0 !important;min-width:0 !important;
+      box-shadow:0 3px 11px rgba(24,42,56,.06) !important;
+      overflow:visible !important;
     }
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] .dictamen-kicker {
-        color:#9C6048!important;
+    div[class*="st-key-tte_dictamen_panel_"] .dictamen-cabecera {display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px !important;}
+    div[class*="st-key-tte_dictamen_panel_"] .dictamen-kicker {color:#987039 !important;font-size:9px !important;letter-spacing:1.1px !important;font-weight:850 !important;}
+    div[class*="st-key-tte_dictamen_panel_"] .dictamen-titulo {color:#16334a !important;font-size:19px !important;font-weight:820 !important;margin-top:3px;}
+    div[class*="st-key-tte_dictamen_panel_"] .dictamen-descripcion {color:#657483 !important;font-size:11px !important;line-height:1.45 !important;}
+    div[class*="st-key-tte_dictamen_panel_"] .dictamen-sello {border:1px solid #e5d4bb;border-radius:10px;background:#f5ead7;color:#a17b3e;display:grid;place-items:center;width:33px;height:33px;flex-shrink:0;}
+    .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button {
+      width:100% !important;min-height:100px !important;height:auto !important;
+      padding:36px 10px 26px !important;margin:0 !important;
+      display:flex !important;align-items:center !important;justify-content:center !important;
+      text-align:center !important;white-space:normal !important;position:relative !important;
+      border-radius:11px !important;border:1px solid #b7c7b2 !important;
+      box-shadow:none !important;overflow:visible !important;
     }
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] .dictamen-titulo {
-        color:#583B35!important;
+    div[class*="st-key-tte_dict_choice_"] button p {font-weight:800 !important;font-size:12px !important;line-height:1.3 !important;text-align:center !important;color:#274332 !important;}
+    div[class*="st-key-tte_dict_choice_"] button::before {position:absolute;top:9px;left:calc(50% - 12px);width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:15px;}
+    div[class*="st-key-tte_dict_choice_accept_"] button {background:#edf7e9 !important;border-color:#96ba95 !important;}
+    div[class*="st-key-tte_dict_choice_accept_"] button::before {content:'✓';background:#cfe5ce;color:#236136;}
+    div[class*="st-key-tte_dict_choice_accept_selected_"] button {background:#dff0d9 !important;border:2px solid #3d8554 !important;}
+    div[class*="st-key-tte_dict_choice_return_"] button {background:#fff0ec !important;border-color:#dda59d !important;}
+    div[class*="st-key-tte_dict_choice_return_"] button::before {content:'↶';background:#f5d9d4;color:#9e4945;}
+    div[class*="st-key-tte_dict_choice_return_"] button p {color:#80433c !important;}
+    div[class*="st-key-tte_dict_choice_return_selected_"] button {background:#f9ded8 !important;border:2px solid #b95d51 !important;}
+    div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {background:transparent !important;border:0 !important;padding:8px 0 0 !important;box-shadow:none !important;}
+    div[class*="st-key-tte_dictamen_panel_"] [data-baseweb="textarea"] > div,
+    div[class*="st-key-tte_dictamen_panel_"] textarea {background:#fff !important;border-color:#d8cdbd !important;color:#1b3548 !important;}
+    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
+      background:linear-gradient(115deg,#cc9e4c,#96691f) !important;
+      color:#fff !important;border:1px solid #ac7b31 !important;border-radius:9px !important;
+      font-weight:780 !important;min-height:43px !important;box-shadow:none !important;
     }
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] .dictamen-descripcion {
-        color:#846358!important;
+    div[class*="st-key-tte_expediente_"] .tte-expediente-cierre {margin-top:15px !important;}
+    @media(max-width:1100px) {
+      .tte-data-item {grid-template-columns:1fr;gap:2px;}
+      div[class*="st-key-tte_dict_choice_"] button p {font-size:11px !important;}
     }
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {
-        background:rgba(255,252,248,.64)!important;
-        border:1px solid #D9B9A6!important;
-        border-radius:10px!important;
-        padding:12px 13px!important;
-        margin-top:9px!important;
+    @media(max-width:780px) {
+      .stMainBlockContainer div[class*="st-key-tte_expediente_"] {padding:12px !important;}
+      .stMainBlockContainer [class*="st-key-tte_consulta_panel_"] {min-height:0 !important;padding:12px !important;}
+      .tte-data-item {grid-template-columns:90px minmax(0,1fr);}
     }
-    .tte-expediente-cierre {
-        display:flex;align-items:center;gap:12px;margin:4px 0 0;
-        padding:8px 0 0;color:#8B7967;text-align:center;
-        font-weight:750;letter-spacing:1.45px;font-size:9px;
-        border-top:1px solid #C9BFAE;
-    }
-    .tte-fin-linea {
-        height:1px;flex:1;min-width:10px;
-        background:linear-gradient(90deg,transparent,#C2AE8D,transparent);
-    }
-    @media(max-width:760px) {
-        .stMainBlockContainer div[class*="st-key-tte_expediente_"] {padding:12px!important;margin-bottom:28px!important;}
-        .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] {padding:12px!important;}
-        .tte-module-tag {display:none;}
-        .tte-module-copy strong {font-size:14px!important;}
-        .tte-stage-separator {letter-spacing:.65px;font-size:8px;}
-        .tte-expediente-cierre {letter-spacing:.5px;font-size:8px;}
-    }
-    </style>
-    """, unsafe_allow_html=True)
+    </style>""", unsafe_allow_html=True)
 
     with st.container(key=f"tte_expediente_{clave}", border=True):
         # Encabezado del expediente: se conserva el diseño original, sin centrarlo.
@@ -6642,21 +6576,20 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
             <div class="tte-step"><span>3</span> Firma externa</div>
         </div>""", unsafe_allow_html=True)
 
-        # PASO 01 — Consulta documental. El contenedor solo cambia presentación;
-        # no interviene en la descarga, la conversión o los permisos de Drive.
-        with st.container(key=f"tte_consulta_panel_{clave}", border=True):
-            st.markdown(
-                '<div class="tte-module-heading">'
-                '<div class="tte-module-icon" aria-hidden="true">▤</div>'
-                '<div class="tte-module-copy">'
-                '<span class="tte-module-overline">PASO 01 · CONSULTA</span>'
-                '<strong>Documentos del oficio</strong>'
-                '</div></div>',
-                unsafe_allow_html=True,
-            )
-            # Nombre íntegro en el tooltip; en pantalla no domina toda la ficha.
-            col_documento, col_relacionados = st.columns([1.85, 1], gap="medium")
-            with col_documento:
+        # Distribución del boceto: documentos a la izquierda; soporte y dictamen
+        # a la derecha. Sin consultar nuevamente Sheets ni descargar archivos.
+        docs_col, side_col = st.columns([1.86, 1.14], gap="large", vertical_alignment="top")
+        with docs_col:
+            with st.container(key=f"tte_consulta_panel_{clave}"):
+                st.markdown(
+                    '<div class="tte-module-heading">'
+                    '<div class="tte-module-icon" aria-hidden="true">▤</div>'
+                    '<div class="tte-module-copy">'
+                    '<span class="tte-module-overline">PASO 01 · CONSULTA</span>'
+                    '<strong>Documentos del oficio</strong>'
+                    '</div></div>',
+                    unsafe_allow_html=True,
+                )
                 with st.container(key=f"tte_doc_principal_{clave}", border=True):
                     # Se conserva el mismo visor privado y su historial.
                     nombre_breve = nombre if len(nombre) <= 86 else nombre[:82] + "…"
@@ -6680,409 +6613,131 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                             )
                         except Exception as error:
                             st.warning(f"Historial temporalmente no disponible: {_mensaje_error_sheets(error)}")
-            with col_relacionados:
-                with st.container(key=f"tte_doc_relacionados_{clave}", border=True):
-                    _documentos_relacionados_revision_tte(oficio_relacionado)
+        with side_col:
+            with st.container(key=f"tte_doc_relacionados_{clave}", border=True):
+                _documentos_relacionados_revision_tte(oficio_relacionado)
 
-        st.markdown(
-            '<div class="tte-stage-separator" aria-hidden="true">'
-            '<span></span><strong>REVISIÓN REALIZADA · EMITIR RESOLUCIÓN</strong><span></span>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
-
-        # Panel de dictamen V2: dos botones-tarjeta NATIVOS de Streamlit.
-        # Evita los selectores CSS de radio que no funcionaron en versiones previas.
-        st.markdown("""
-        <style>
-        /* Panel de dictamen, aislado por identificador de expediente. */
-        div[class*="st-key-tte_dictamen_panel_"] {
-            position:relative!important;
-            padding:17px 20px 18px!important;
-            margin-top:12px!important;
-            border:1px solid #C7AE96!important;
-            border-left:4px solid #B88A66!important;
-            border-radius:14px!important;
-            background:linear-gradient(145deg,#FFFEFB 0%,#F5F0E8 100%)!important;
-            box-shadow:0 6px 18px rgba(61,43,46,.075)!important;
-            overflow:hidden!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"]::before {
-            content:"";position:absolute;inset:0 0 auto auto;
-            width:44%;height:76px;pointer-events:none;
-            background:
-              repeating-linear-gradient(165deg,transparent 0 17px,rgba(188,147,107,.15) 18px,transparent 19px 35px),
-              linear-gradient(90deg,transparent,rgba(194,153,113,.09));
-            mask-image:linear-gradient(90deg,transparent,black);
-            opacity:.8;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] .dictamen-cabecera {
-            display:flex;align-items:center;justify-content:space-between;
-            position:relative;z-index:1;gap:14px;margin-bottom:14px;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] .dictamen-kicker {
-            font-size:10px!important;font-weight:850!important;
-            letter-spacing:1.8px!important;color:#9D7055!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] .dictamen-titulo {
-            font-size:23px!important;font-weight:800!important;
-            line-height:1.18!important;color:#403540!important;margin-top:4px;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] .dictamen-descripcion {
-            color:#81746F!important;font-size:12px!important;margin-top:5px;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] .dictamen-sello {
-            width:38px;height:38px;flex-shrink:0;
-            display:flex;align-items:center;justify-content:center;
-            border:1px solid #C9AB8D;border-radius:10px;
-            background:#F1E6D9;color:#946F50;font-size:20px;
-        }
-
-        /* TARJETAS DE DECISIÓN */
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button,
-        div[class*="st-key-tte_dict_choice_"] button {
-            position:relative!important;
-            display:block!important;
-            width:100%!important;
-            min-height:106px!important;
-            margin:0!important;
-            padding:22px 18px 16px 78px!important;
-            border:1.6px solid #CBBFB2!important;
-            border-radius:15px!important;
-            text-align:left!important;
-            white-space:normal!important;
-            box-shadow:inset 0 1px 0 rgba(255,255,255,.82)!important;
-            transition:border-color .18s, background .18s, transform .18s, box-shadow .18s!important;
-            overflow:hidden!important;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button:hover,
-        div[class*="st-key-tte_dict_choice_"] button:hover {
-            transform:translateY(-1px)!important;
-            box-shadow:0 6px 16px rgba(74,56,52,.10)!important;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button:focus-visible,
-        div[class*="st-key-tte_dict_choice_"] button:focus-visible {
-            outline:2px solid #B98B65!important;outline-offset:2px!important;
-        }
-        div[class*="st-key-tte_dict_choice_"] button > div,
-        div[class*="st-key-tte_dict_choice_"] button > div > div,
-        div[class*="st-key-tte_dict_choice_"] button span,
-        div[class*="st-key-tte_dict_choice_"] button p {
-            display:block!important;
-            width:100%!important;
-            text-align:left!important;
-            justify-content:flex-start!important;
-            align-items:flex-start!important;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button p,
-        div[class*="st-key-tte_dict_choice_"] button p {
-            margin:0!important;
-            color:#43393C!important;
-            font-size:15px!important;
-            font-weight:790!important;
-            line-height:1.15!important;
-            letter-spacing:.1px!important;
-            text-align:left!important;
-        }
-        div[class*="st-key-tte_dict_choice_"] button::before {
-            position:absolute;left:18px;top:20px;
-            width:34px;height:34px;border-radius:10px;
-            display:grid;place-items:center;
-            font-size:20px;font-weight:850;
-            box-shadow:inset 0 1px 0 rgba(255,255,255,.65);
-        }
-        div[class*="st-key-tte_dict_choice_"] button::after {
-            position:absolute;left:78px;right:18px;top:57px;
-            font-size:12px;font-weight:520;line-height:1.35;text-align:left;
-        }
-
-        /* AUTORIZAR */
-        div[class*="st-key-tte_dict_choice_accept_"] button {
-            background:linear-gradient(180deg,#EEF5EA 0%,#E6EFE2 100%)!important;
-            border-color:#A9BAA3!important;
-        }
-        div[class*="st-key-tte_dict_choice_accept_"] button::before {
-            content:"✓";background:#D9E8D3;color:#547253;
-        }
-        div[class*="st-key-tte_dict_choice_accept_"] button::after {
-            content:"Documento validado para continuar con el proceso de firma.";
-            color:#5F7860;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_accept_selected_"] button,
-        div[class*="st-key-tte_dict_choice_accept_selected_"] button {
-            background:linear-gradient(180deg,#DCECD8 0%,#D3E5CF 100%)!important;
-            border:2px solid #6F9573!important;
-            box-shadow:inset 5px 0 0 #6F9573, 0 6px 16px rgba(70,103,75,.10)!important;
-        }
-        div[class*="st-key-tte_dict_choice_accept_selected_"] button p {
-            color:#304C34!important;
-        }
-        div[class*="st-key-tte_dict_choice_accept_selected_"] button::after {
-            color:#48664B!important;
-        }
-
-        /* CORRECCIONES */
-        div[class*="st-key-tte_dict_choice_return_"] button {
-            background:linear-gradient(180deg,#FBF0EE 0%,#F8E8E6 100%)!important;
-            border-color:#D3A9A1!important;
-        }
-        div[class*="st-key-tte_dict_choice_return_"] button::before {
-            content:"↶";background:#F0D9D4;color:#9D5A53;
-        }
-        div[class*="st-key-tte_dict_choice_return_"] button::after {
-            content:"Devolver el documento con las observaciones necesarias.";
-            color:#8D645D;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dict_choice_return_selected_"] button,
-        div[class*="st-key-tte_dict_choice_return_selected_"] button {
-            background:linear-gradient(180deg,#F5DCD8 0%,#F1D2CD 100%)!important;
-            border:2px solid #B96F67!important;
-            box-shadow:inset 5px 0 0 #B96F67, 0 6px 16px rgba(146,83,75,.10)!important;
-        }
-        div[class*="st-key-tte_dict_choice_return_selected_"] button p {
-            color:#6E3935!important;
-        }
-        div[class*="st-key-tte_dict_choice_return_selected_"] button::after {
-            color:#86514D!important;
-        }
-
-        /* FORMULARIO */
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {
-            margin-top:10px!important;padding:14px 0 0!important;
-            background:transparent!important;border:0!important;
-            border-top:1px solid #DDCDBD!important;border-radius:0!important;
-            box-shadow:none!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] [data-testid="stWidgetLabel"] p {
-            font-size:12px!important;font-weight:680!important;color:#584A4A!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] [data-baseweb="textarea"] > div,
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] [data-testid="stFileUploaderDropzone"] {
-            background:#FFFEFC!important;border:1px solid #CDBDAD!important;
-            border-radius:10px!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] textarea {
-            background:#FFFEFC!important;color:#463941!important;
-            min-height:74px!important;font-size:13px!important;line-height:1.45!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stCheckbox"] p {
-            font-size:12px!important;color:#605454!important;
-        }
-        .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button,
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
-            background:#5D564D!important;color:#FFFDFB!important;
-            border:1px solid #BD9169!important;
-            border-left:4px solid #D0A675!important;
-            border-radius:10px!important;
-            min-height:48px!important;font-size:14px!important;font-weight:770!important;
-            box-shadow:0 4px 12px rgba(49,36,47,.13)!important;
-        }
-        div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button:hover {
-            background:#70675C!important;color:#fff!important;
-        }
-
-        @media(max-width:780px) {
-            div[class*="st-key-tte_dictamen_panel_"]{padding:14px 12px!important;}
-            div[class*="st-key-tte_dict_choice_"] button{
-                min-height:114px!important;
-                padding:19px 12px 14px 64px!important;
-            }
-            div[class*="st-key-tte_dict_choice_"] button::before{
-                left:14px;top:18px;width:30px;height:30px;font-size:18px;
-            }
-            div[class*="st-key-tte_dict_choice_"] button::after{
-                left:64px;right:12px;top:54px;font-size:11.5px;
-            }
-            div[class*="st-key-tte_dict_choice_"] button p{
-                font-size:14px!important;
-            }
-        }
-
-        /* COLORES DE RELLENO: verde / rojo compatibles con marfil y cobre */
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_accept_"] button,
-        [class*="st-key-tte_dict_choice_accept_"] button {
-            background:linear-gradient(135deg,#DCEBD7 0%,#CEE2C9 100%)!important;
-            border:1.8px solid #84A482!important;
-        }
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_accept_selected_"] button,
-        [class*="st-key-tte_dict_choice_accept_selected_"] button {
-            background:linear-gradient(135deg,#CCE4C8 0%,#B5D6B3 100%)!important;
-            border:2px solid #5D8B65!important;
-            box-shadow:inset 5px 0 0 #5D8B65,0 5px 15px rgba(56,102,67,.13)!important;
-        }
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_return_"] button,
-        [class*="st-key-tte_dict_choice_return_"] button {
-            background:linear-gradient(135deg,#F5DDD9 0%,#ECCDC7 100%)!important;
-            border:1.8px solid #CB8A80!important;
-        }
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_return_selected_"] button,
-        [class*="st-key-tte_dict_choice_return_selected_"] button {
-            background:linear-gradient(135deg,#F0CCC6 0%,#E9B3AC 100%)!important;
-            border:2px solid #AD5E58!important;
-            box-shadow:inset 5px 0 0 #AD5E58,0 5px 15px rgba(130,66,62,.14)!important;
-        }
-        /* El texto pertenece a una fila distinta de la descripción; no se superponen. */
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_"] button,
-        [class*="st-key-tte_dict_choice_"] button {
-            display:flex!important;
-            align-items:flex-start!important;
-            justify-content:flex-start!important;
-            min-height:112px!important;
-            padding:22px 15px 44px 68px!important;
-        }
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_"] button > div,
-        [class*="st-key-tte_dict_choice_"] button > div {
-            align-self:flex-start!important;
-            display:flex!important;
-            align-items:flex-start!important;
-            justify-content:flex-start!important;
-            min-width:0!important;
-        }
-        .stMainBlockContainer [class*="st-key-tte_dict_choice_"] button p,
-        [class*="st-key-tte_dict_choice_"] button p {
-            text-align:left!important;
-            font-size:14px!important;
-            font-weight:760!important;
-            line-height:1.32!important;
-            margin:0!important;
-            padding:0!important;
-            overflow-wrap:break-word!important;
-        }
-        [class*="st-key-tte_dict_choice_"] button::before {
-            left:17px!important;top:20px!important;
-            width:33px!important;height:33px!important;
-        }
-        [class*="st-key-tte_dict_choice_"] button::after {
-            left:68px!important;right:14px!important;
-            top:auto!important;bottom:18px!important;
-            font-size:11.5px!important;
-            line-height:1.35!important;
-            white-space:normal!important;
-        }
-        /* Cada acción obtiene sus colores de título, sin alterar la jerarquía tipográfica. */
-        [class*="st-key-tte_dict_choice_accept_"] button p {color:#355439!important;}
-        [class*="st-key-tte_dict_choice_return_"] button p {color:#763D39!important;}
-        @media(max-width:780px) {
-            .stMainBlockContainer [class*="st-key-tte_dict_choice_"] button,
-            [class*="st-key-tte_dict_choice_"] button {
-                min-height:122px!important;padding:18px 11px 50px 59px!important;
-            }
-            [class*="st-key-tte_dict_choice_"] button::before {
-                left:12px!important;top:16px!important;
-            }
-            [class*="st-key-tte_dict_choice_"] button::after {
-                left:59px!important;right:9px!important;bottom:12px!important;
-                font-size:10.8px!important;
-            }
-        }
-        </style>
-        """, unsafe_allow_html=True)
-
-        with st.container(key=f"tte_dictamen_panel_{clave}"):
-            st.markdown(
-                '<div class="dictamen-cabecera">'
-                '<div><div class="dictamen-kicker">PASO 02 · EMISIÓN DE DICTAMEN</div>'
-                '<div class="dictamen-titulo">Dictamen de revisión</div>'
-                '<div class="dictamen-descripcion">Registra la autorización o devuelve el documento con observaciones.</div>'
-                '</div><div class="dictamen-sello" aria-hidden="true">◇</div></div>',
-                unsafe_allow_html=True,
-            )
-            decision_key = f"tte_decision_{clave}"
-            if st.session_state.get(decision_key) not in ("Autorizar para firma", "Solicitar correcciones"):
-                st.session_state[decision_key] = "Autorizar para firma"
-
-            # Botones auténticos, enteramente clicables. Se guarda únicamente el
-            # resultado seleccionado en Session State; no se registra ningún cambio
-            # documental hasta el submit confirmado que está más abajo.
-            col_autorizar, col_correcciones = st.columns(2, gap="medium")
-            with col_autorizar:
-                with st.container(key=f"tte_dict_choice_accept_{'selected' if st.session_state[decision_key] == 'Autorizar para firma' else 'idle'}_{clave}"):
-                    if st.button(
-                        "Autorizar para firma",
-                        key=f"tte_elegir_autorizar_{clave}",
-                        use_container_width=True,
-                        help="Documento validado para continuar con el proceso de firma.",
-                    ):
-                        st.session_state[decision_key] = "Autorizar para firma"
-                        st.session_state.pop(f"tte_dict_confirmacion_{clave}", None)
-                        st.rerun()
-            with col_correcciones:
-                with st.container(key=f"tte_dict_choice_return_{'selected' if st.session_state[decision_key] == 'Solicitar correcciones' else 'idle'}_{clave}"):
-                    if st.button(
-                        "Solicitar correcciones",
-                        key=f"tte_elegir_correcciones_{clave}",
-                        use_container_width=True,
-                        help="Devolver el documento con las observaciones necesarias.",
-                    ):
-                        st.session_state[decision_key] = "Solicitar correcciones"
-                        st.session_state.pop(f"tte_dict_confirmacion_{clave}", None)
-                        st.rerun()
-            decision = st.session_state[decision_key]
-            st.markdown(
-                '<div class="dictamen-descripcion" style="margin:10px 0 6px">'
-                'La Tte. únicamente emite el dictamen. El número y asunto del oficio '
-                'los registrará posteriormente el responsable o Gestión Documental.'
-                '</div>', unsafe_allow_html=True)
-            with st.form(key=f"tte_form_{clave}"):
-                comentario = st.text_area(
-                    "Comentarios de revisión (opcional)",
-                    placeholder=("Puedes agregar una indicación para el trámite de firma..."
-                                 if decision == "Autorizar para firma"
-                                 else "Puedes describir los ajustes solicitados..."),
-                    key=f"tte_observaciones_{clave}", height=85,
+            with st.container(key=f"tte_meta_panel_{clave}"):
+                r_of = oficio_relacionado or {}
+                filas_meta = (
+                    ("Responsable", str(r_of.get("Responsable") or "Sin asignar")),
+                    ("Proyecto", str(r_of.get("Proyecto") or "No especificado")),
+                    ("Fecha de envío", str(registro.get("Fecha registro") or "No registrada")),
+                    ("Enviado por", usuario or "No registrado"),
                 )
-                archivo_tte = None
-                if decision == "Solicitar correcciones":
-                    with st.expander("Adjuntar Word o PDF con correcciones (opcional)", expanded=False):
-                        archivo_tte = st.file_uploader(
-                            "Documento de apoyo (.docx o .pdf)", type=["docx", "pdf"],
-                            key=f"tte_word_devolucion_{clave}",
-                        )
-                continuar = st.form_submit_button(
-                    "Continuar con la autorización →" if decision == "Autorizar para firma"
-                    else "Continuar con la devolución →",
-                    type="primary", use_container_width=True,
+                st.markdown(
+                    '<div class="tte-data-title">Datos del expediente</div>' + ''.join(
+                        '<div class="tte-data-item"><span class="tte-data-key">' + html.escape(key)
+                        + '</span><span class="tte-data-value">' + html.escape(value) + '</span></div>'
+                        for key, value in filas_meta
+                    ), unsafe_allow_html=True,
                 )
-            confirm_key = f"tte_dict_confirmacion_{clave}"
-            if continuar:
-                st.session_state[confirm_key] = {"decision": decision, "comentario": comentario.strip()}
-            pendiente = st.session_state.get(confirm_key)
-            if pendiente and pendiente.get("decision") == decision:
-                titulo_confirmar = ("Autorizar documento" if decision == "Autorizar para firma"
-                                   else "Devolver para correcciones")
-                st.info(
-                    f"Confirma la decisión: **{titulo_confirmar}**. "
-                    + ("El oficio quedará pendiente de formalización por su responsable."
-                       if decision == "Autorizar para firma"
-                       else "El expediente regresará al responsable para ajustes.")
+            st.markdown('<div class="tte-side-label">DICTAMEN DE REVISIÓN</div>', unsafe_allow_html=True)
+            with st.container(key=f"tte_dictamen_panel_{clave}"):
+                st.markdown(
+                    '<div class="dictamen-cabecera">'
+                    '<div><div class="dictamen-kicker">PASO 02 · EMISIÓN DE DICTAMEN</div>'
+                    '<div class="dictamen-titulo">Dictamen de revisión</div>'
+                    '<div class="dictamen-descripcion">Registra la autorización o devuelve el documento con observaciones.</div>'
+                    '</div><div class="dictamen-sello" aria-hidden="true">◇</div></div>',
+                    unsafe_allow_html=True,
                 )
-                c_si, c_no = st.columns([2, 1])
-                with c_si:
-                    confirmar = st.button("Confirmar dictamen", type="primary",
-                                          key=f"tte_confirmar_dict_{clave}", use_container_width=True)
-                with c_no:
-                    cancelar = st.button("Cancelar", key=f"tte_cancelar_dict_{clave}",
-                                         use_container_width=True)
-                if cancelar:
-                    st.session_state.pop(confirm_key, None)
-                    st.rerun()
-                if confirmar:
-                    try:
-                        nueva_etapa = ETAPA_APROBADO if decision == "Autorizar para firma" else ETAPA_CORRECCIONES
-                        with st.spinner("Registrando dictamen y comprobando el expediente..."):
-                            if nueva_etapa == ETAPA_CORRECCIONES and archivo_tte is not None:
-                                _adjuntar_documento_corregido_tte(folio, numero, archivo_tte)
-                            _actualizar_oficio_flujo(folio, numero, {
-                                "Estatus": ("Autorizado para firma" if nueva_etapa == ETAPA_APROBADO
-                                            else "En correcciones")
-                            }, autorizacion_tte=True)
-                            _cambiar_etapa_borrador(folio, numero, nueva_etapa,
-                                                   pendiente["comentario"])
+                decision_key = f"tte_decision_{clave}"
+                if st.session_state.get(decision_key) not in ("Autorizar para firma", "Solicitar correcciones"):
+                    st.session_state[decision_key] = "Autorizar para firma"
+
+                # Botones auténticos, enteramente clicables. Se guarda únicamente el
+                # resultado seleccionado en Session State; no se registra ningún cambio
+                # documental hasta el submit confirmado que está más abajo.
+                col_autorizar, col_correcciones = st.columns(2, gap="medium")
+                with col_autorizar:
+                    with st.container(key=f"tte_dict_choice_accept_{'selected' if st.session_state[decision_key] == 'Autorizar para firma' else 'idle'}_{clave}"):
+                        if st.button(
+                            "Autorizar para firma",
+                            key=f"tte_elegir_autorizar_{clave}",
+                            use_container_width=True,
+                            help="Documento validado para continuar con el proceso de firma.",
+                        ):
+                            st.session_state[decision_key] = "Autorizar para firma"
+                            st.session_state.pop(f"tte_dict_confirmacion_{clave}", None)
+                            st.rerun()
+                with col_correcciones:
+                    with st.container(key=f"tte_dict_choice_return_{'selected' if st.session_state[decision_key] == 'Solicitar correcciones' else 'idle'}_{clave}"):
+                        if st.button(
+                            "Solicitar correcciones",
+                            key=f"tte_elegir_correcciones_{clave}",
+                            use_container_width=True,
+                            help="Devolver el documento con las observaciones necesarias.",
+                        ):
+                            st.session_state[decision_key] = "Solicitar correcciones"
+                            st.session_state.pop(f"tte_dict_confirmacion_{clave}", None)
+                            st.rerun()
+                decision = st.session_state[decision_key]
+                st.markdown(
+                    '<div class="dictamen-descripcion" style="margin:10px 0 6px">'
+                    'La Tte. únicamente emite el dictamen. El número y asunto del oficio '
+                    'los registrará posteriormente el responsable o Gestión Documental.'
+                    '</div>', unsafe_allow_html=True)
+                with st.form(key=f"tte_form_{clave}"):
+                    comentario = st.text_area(
+                        "Comentarios de revisión (opcional)",
+                        placeholder=("Puedes agregar una indicación para el trámite de firma..."
+                                     if decision == "Autorizar para firma"
+                                     else "Puedes describir los ajustes solicitados..."),
+                        key=f"tte_observaciones_{clave}", height=85,
+                    )
+                    archivo_tte = None
+                    if decision == "Solicitar correcciones":
+                        with st.expander("Adjuntar Word o PDF con correcciones (opcional)", expanded=False):
+                            archivo_tte = st.file_uploader(
+                                "Documento de apoyo (.docx o .pdf)", type=["docx", "pdf"],
+                                key=f"tte_word_devolucion_{clave}",
+                            )
+                    continuar = st.form_submit_button(
+                        "Continuar con la autorización →" if decision == "Autorizar para firma"
+                        else "Continuar con la devolución →",
+                        type="primary", use_container_width=True,
+                    )
+                confirm_key = f"tte_dict_confirmacion_{clave}"
+                if continuar:
+                    st.session_state[confirm_key] = {"decision": decision, "comentario": comentario.strip()}
+                pendiente = st.session_state.get(confirm_key)
+                if pendiente and pendiente.get("decision") == decision:
+                    titulo_confirmar = ("Autorizar documento" if decision == "Autorizar para firma"
+                                       else "Devolver para correcciones")
+                    st.info(
+                        f"Confirma la decisión: **{titulo_confirmar}**. "
+                        + ("El oficio quedará pendiente de formalización por su responsable."
+                           if decision == "Autorizar para firma"
+                           else "El expediente regresará al responsable para ajustes.")
+                    )
+                    c_si, c_no = st.columns([2, 1])
+                    with c_si:
+                        confirmar = st.button("Confirmar dictamen", type="primary",
+                                              key=f"tte_confirmar_dict_{clave}", use_container_width=True)
+                    with c_no:
+                        cancelar = st.button("Cancelar", key=f"tte_cancelar_dict_{clave}",
+                                             use_container_width=True)
+                    if cancelar:
                         st.session_state.pop(confirm_key, None)
-                        st.success("Dictamen registrado. El responsable podrá continuar la formalización desde su expediente.")
                         st.rerun()
-                    except Exception as error:
-                        st.error(_mensaje_error_sheets(error))
+                    if confirmar:
+                        try:
+                            nueva_etapa = ETAPA_APROBADO if decision == "Autorizar para firma" else ETAPA_CORRECCIONES
+                            with st.spinner("Registrando dictamen y comprobando el expediente..."):
+                                if nueva_etapa == ETAPA_CORRECCIONES and archivo_tte is not None:
+                                    _adjuntar_documento_corregido_tte(folio, numero, archivo_tte)
+                                _actualizar_oficio_flujo(folio, numero, {
+                                    "Estatus": ("Autorizado para firma" if nueva_etapa == ETAPA_APROBADO
+                                                else "En correcciones")
+                                }, autorizacion_tte=True)
+                                _cambiar_etapa_borrador(folio, numero, nueva_etapa,
+                                                       pendiente["comentario"])
+                            st.session_state.pop(confirm_key, None)
+                            st.success("Dictamen registrado. El responsable podrá continuar la formalización desde su expediente.")
+                            st.rerun()
+                        except Exception as error:
+                            st.error(_mensaje_error_sheets(error))
 
         # Cierre visual: identifica el límite del expediente cuando hay varios.
         st.markdown(
