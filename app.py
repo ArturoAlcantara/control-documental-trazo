@@ -9388,26 +9388,27 @@ def _setf_vista_avances():
     .setf-av152-hero p {font-size:13px;color:#576e7c;margin:0!important}
     [class*="st-key-setf_avances_regresar"] button {border:1px solid #d8c6a5!important;
        border-radius:9px!important;background:#fff!important;color:#173950!important;font-weight:750!important}
-    .setf-av152-kpi {display:flex;align-items:center;gap:13px;min-height:79px;
+    .setf-av152-kpi {display:flex;align-items:center;gap:14px;min-height:87px;
        border:1px solid #dfe5eb;border-left:4px solid var(--kpi-color);
-       border-radius:12px;background:#fff;padding:13px 16px;box-sizing:border-box;
+       border-radius:12px;background:#fff;padding:16px 17px;box-sizing:border-box;
        box-shadow:0 4px 14px rgba(14,41,62,.055)}
     .setf-av152-kpi-icon {width:43px;height:43px;display:grid;place-items:center;flex:0 0 43px;
        color:var(--kpi-color);background:var(--kpi-bg);font-size:22px;border-radius:11px}
     .setf-av152-kpi-num {font-size:26px;line-height:1;font-weight:850;color:#102b44}
-    .setf-av152-kpi-nombre {font-size:11.5px;font-weight:720;color:#4a6474;margin-top:5px}
+    .setf-av152-kpi-nombre {font-size:13px;font-weight:720;color:#4a6474;margin-top:5px;line-height:1.3}
     [class*="st-key-setf_avances_v152_registro"],
     [class*="st-key-setf_avances_v152_graficas"],
     [class*="st-key-setf_avances_v152_checklist"] {
        background:#fff!important;border:1px solid #dce4eb!important;border-radius:15px!important;
-       box-shadow:0 5px 18px rgba(13,42,64,.07)!important;padding:17px!important;
+       box-shadow:0 5px 18px rgba(13,42,64,.07)!important;padding:20px!important;
        min-width:0!important;box-sizing:border-box!important;
+       height:auto!important;max-height:none!important;overflow:visible!important;
     }
     .setf-av152-titulo {display:flex;align-items:center;gap:10px;font-size:18px;
        color:#102e48;font-weight:820;line-height:1.25}
     .setf-av152-icon {width:33px;height:33px;flex:0 0 33px;display:grid;
        place-items:center;background:#f7eacf;color:#a67a30;border-radius:9px;font-size:20px}
-    .setf-av152-sub {font-size:11.8px;color:#667b87;margin:4px 0 13px;line-height:1.45}
+    .setf-av152-sub {font-size:13px;color:#667b87;margin:5px 0 16px;line-height:1.5}
     [class*="st-key-setf_avances_v152_registro"] [data-testid="stFormSubmitButton"] button {
        color:#fff!important;font-weight:800!important;border:1px solid #b88a37!important;
        background:linear-gradient(95deg,#b47d1e,#d0a44e)!important;
@@ -9421,23 +9422,24 @@ def _setf_vista_avances():
     [class*="st-key-setf_avances_v152_graficas"] [data-testid="stExpander"] summary {
        font-weight:770!important;color:#123651!important;font-size:13px!important}
     .setf-av152-graficas-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-       gap:12px;margin:3px 0 13px}
-    .setf-av152-grafica {background:#fff;border:1px solid #dce4eb;border-left:3px solid var(--color-actividad);
-       border-radius:12px;padding:13px 10px;display:flex;gap:11px;align-items:center;
-       min-width:0;min-height:155px;box-sizing:border-box;}
+       gap:18px;margin:14px 0 18px;align-items:stretch}
+    .setf-av152-grafica {background:#fff;border:1px solid #dce4eb;border-left:4px solid var(--color-actividad);
+       border-radius:12px;padding:16px 14px;display:flex;gap:14px;align-items:center;
+       min-width:0;min-height:178px;height:100%;box-sizing:border-box;overflow:hidden;}
     .setf-av152-grafica.resaltada {outline:2px solid #d8b268;outline-offset:-2px;background:#fffbf3}
     .setf-av152-anillo {width:82px;height:82px;flex:0 0 82px;display:grid;place-items:center;
        background:conic-gradient(var(--color-actividad) 0 var(--progreso),#e5eaf0 var(--progreso) 100%);
        border-radius:50%}
     .setf-av152-anillo-centro {width:60px;height:60px;display:grid;place-items:center;
        border-radius:50%;background:#fff;color:#17374c;font-size:18px;font-weight:850}
-    .setf-av152-grafica-info {min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:5px}
-    .setf-av152-grafica-titulo {font-size:12.5px;color:#113149;font-weight:830;
-       line-height:1.35;overflow-wrap:anywhere;max-height:3.9em;overflow:hidden}
-    .setf-av152-grafica-meta {font-size:10.6px;color:#657985;overflow-wrap:anywhere;line-height:1.35}
-    .setf-av152-grafica-desc {font-size:10.3px;line-height:1.35;color:#64717d;
+    .setf-av152-grafica-info {min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:7px}
+    .setf-av152-grafica-titulo {font-size:14px;color:#113149;font-weight:830;
+       line-height:1.4;overflow-wrap:anywhere;display:-webkit-box;
+       -webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+    .setf-av152-grafica-meta {font-size:12px;color:#526b7a;overflow-wrap:anywhere;line-height:1.45}
+    .setf-av152-grafica-desc {font-size:11.8px;line-height:1.45;color:#64717d;
        display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-    .setf-av152-chip {padding:4px 8px;border-radius:20px;font-size:10px;font-weight:780;
+    .setf-av152-chip {padding:5px 9px;border-radius:20px;font-size:11.5px;font-weight:780;
        white-space:normal;line-height:1.2}
     .setf-av152-chip.pendiente {background:#fff2d7;color:#896023}
     .setf-av152-chip.proceso {background:#e4f1fb;color:#11608e}
@@ -9445,33 +9447,65 @@ def _setf_vista_avances():
     .setf-av152-graf-nav {text-align:center;color:#536d7c;font-weight:760;
        font-size:12px;padding-top:7px}
     [class*="st-key-setf_avances_v152_graficas"] button {border-radius:8px!important}
-    .setf-av152-pie {font-size:10.8px;line-height:1.45;color:#84652d;
-       padding:8px 11px;border-radius:8px;background:#fbf7ee;border:1px solid #efe1c9;margin-top:9px}
     .setf-av152-tabla-cabecera {display:grid;grid-template-columns:2.1fr 1.2fr 1fr .8fr;
-       background:#f4f6f9;color:#536b7b;font-weight:820;font-size:11px;
-       gap:10px;padding:10px 13px;border-radius:8px;margin:10px 0 4px}
+       background:#f4f6f9;color:#536b7b;font-weight:820;font-size:13px;
+       gap:12px;padding:14px 15px;border-radius:8px;margin:12px 0 6px}
     [class*="st-key-setf_avances_v152_fila_"] {
-       padding:10px 9px!important;border-bottom:1px solid #e7ebef!important;min-width:0!important}
+       padding:16px 12px!important;border-bottom:1px solid #e7ebef!important;
+       min-width:0!important;box-sizing:border-box!important;}
     [class*="st-key-setf_avances_v152_fila_"]:hover {background:#fafcff!important}
-    .setf-av152-tarea {color:#14344b;font-size:12.5px;font-weight:810;line-height:1.35;
+    .setf-av152-tarea {color:#14344b;font-size:15px;font-weight:810;line-height:1.45;
        overflow-wrap:anywhere}
-    .setf-av152-meta {font-size:11px;color:#617887;line-height:1.45;overflow-wrap:anywhere;margin-top:4px}
-    .setf-av152-progreso {height:8px;background:#e7ebef;border-radius:9px;overflow:hidden;margin:7px 0 5px}
+    .setf-av152-meta {font-size:13px;color:#526e7f;line-height:1.5;overflow-wrap:anywhere;margin-top:5px}
+    .setf-av152-progreso {height:10px;background:#e7ebef;border-radius:9px;overflow:hidden;margin:9px 0 6px}
     .setf-av152-progreso > span {display:block;height:100%;background:var(--color-actividad);border-radius:9px}
-    .setf-av152-pct {font-weight:830;color:#173d56;font-size:12.5px}
+    .setf-av152-pct {font-weight:830;color:#173d56;font-size:15px}
     .setf-av152-vacio {padding:22px;background:#f9fbfd;border:1px dashed #d4e0e8;
        border-radius:10px;text-align:center;font-size:12px;color:#617987}
-    @media(max-width:1250px){.setf-av152-graficas-grid{grid-template-columns:1fr}
-       .setf-av152-grafica{min-height:108px}}
+    /* Aislar separaciones en Avances, sin alterar la distribución superior del sitio. */
+    [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_avances_v152_registro"]):has([class*="st-key-setf_avances_v152_graficas"]) {
+       gap:22px!important;align-items:flex-start!important;
+    }
+    [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_avances_v152_registro"]):has([class*="st-key-setf_avances_v152_graficas"]) > [data-testid="stColumn"] {
+       min-width:0!important;
+    }
+    [class*="st-key-setf_avances_v152_checklist"] {margin-top:24px!important;}
+    [data-testid="stHorizontalBlock"]:has(.setf-av152-kpi) {gap:16px!important;margin:12px 0 22px!important;}
+    [class*="st-key-setf_avances_v152_graficas"] {container-type:inline-size;}
+    [class*="st-key-setf_avances_v152_registro"] :is(input,textarea),
+    [class*="st-key-setf_avances_v152_checklist"] :is(input,textarea),
+    [class*="st-key-setf_avances_v152_checklist"] [data-testid="stWidgetLabel"] {
+       font-size:14px!important;
+    }
+    [class*="st-key-setf_avances_v152_checklist"] [data-testid="stExpander"] summary,
+    [class*="st-key-setf_avances_v152_checklist"] button {
+       font-size:13.5px!important;
+    }
+    /* Las gráficas se apilan solo cuando no caben 2 tarjetas legibles. */
+    @container(max-width:540px){
+      .setf-av152-graficas-grid{grid-template-columns:minmax(0,1fr)}
+    }
+    @media(max-width:1100px){
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_avances_v152_registro"]):has([class*="st-key-setf_avances_v152_graficas"]) {
+         flex-direction:column!important;align-items:stretch!important;
+      }
+      [data-testid="stHorizontalBlock"]:has([class*="st-key-setf_avances_v152_registro"]):has([class*="st-key-setf_avances_v152_graficas"]) > [data-testid="stColumn"] {
+         width:100%!important;flex:1 1 auto!important;min-width:0!important;
+      }
+      [data-testid="stHorizontalBlock"]:has(.setf-av152-kpi) {flex-wrap:wrap!important;}
+      [data-testid="stHorizontalBlock"]:has(.setf-av152-kpi) > [data-testid="stColumn"] {
+         flex:1 1 calc(50% - 10px)!important;min-width:220px!important;
+      }
+    }
     @media(max-width:800px){
-       .setf-av152-graficas-grid{grid-template-columns:1fr}
        .setf-av152-tabla-cabecera{display:none}
        body [data-testid="stAppViewContainer"]
         [data-testid="stMainBlockContainer"]:has(.setf-avances-v152){width:calc(100vw - 20px)!important;
             padding-left:10px!important;padding-right:10px!important}
        [class*="st-key-setf_avances_v152_registro"],
        [class*="st-key-setf_avances_v152_graficas"],
-       [class*="st-key-setf_avances_v152_checklist"]{padding:12px!important}
+       [class*="st-key-setf_avances_v152_checklist"]{padding:16px!important}
+       [class*="st-key-setf_avances_v152_fila_"] [data-testid="stHorizontalBlock"] {gap:13px!important;}
     }
     </style><div class="setf-avances-v152" aria-hidden="true"></div>""", unsafe_allow_html=True)
 
@@ -9484,7 +9518,7 @@ def _setf_vista_avances():
     st.markdown("""<div class="setf-av152-hero">
         <div class="setf-av152-hero-icon">☷</div>
         <div><h2>Avances de la mesa</h2>
-        <p>Agenda, registro y seguimiento de actividades por porcentaje de avance.</p></div>
+        <p>Agenda y seguimiento por porcentaje · Resumen histórico, sin reinicio semanal.</p></div>
         </div>""", unsafe_allow_html=True)
 
     try:
@@ -9494,6 +9528,9 @@ def _setf_vista_avances():
         st.info("Verifica la pestaña AVANCES_SETF_APP de Google Sheets.")
         return
     tareas = [t for t in tareas if str(t.get("Id") or "").strip()]
+    # Indicadores históricos: la hoja almacena TODAS las tareas; no hay reinicio
+    # semanal ni filtro temporal sobre los contadores. Los tres estados
+    # representan la situación actual de ese histórico completo.
     # Los mismos colores se usan en gráficas y barras del checklist. Al
     # visualizar cuatro actividades juntas, sus colores nunca se repiten.
     orden_graficas = sorted(tareas, key=lambda t: (
@@ -9505,7 +9542,7 @@ def _setf_vista_avances():
     conteo = {estado: sum(1 for t in tareas if _avances_setf_estado_visual(t) == estado)
               for estado in _ESTADOS_AVANCES_SETF}
     indicadores = (
-        ("▤", "Total de actividades", len(tareas), "#163f61", "#edf4fa"),
+        ("▤", "Total histórico", len(tareas), "#163f61", "#edf4fa"),
         ("◷", "Pendientes", conteo["Pendiente"], "#be8428", "#fdf2df"),
         ("↻", "En proceso", conteo["En proceso"], "#2079b1", "#eaf4fc"),
         ("✓", "Completadas", conteo["Completado"], "#278258", "#e6f5ec"),
@@ -9615,10 +9652,6 @@ def _setf_vista_avances():
                                          help="Cuatro gráficas siguientes"):
                                 st.session_state[llave] = pagina_g + 1
                                 st.rerun()
-                    st.markdown('<div class="setf-av152-pie">Cada color identifica una actividad. '
-                                'Su porcentaje se obtiene de Sheets; 0 % pendiente, '
-                                '1–99 % en proceso y 100 % completado.</div>',
-                                unsafe_allow_html=True)
 
     # Checklist en ancho completo: listado compacto y una sola acción de edición
     # por actividad. Una modificación actualiza también su gráfica individual.
