@@ -2240,6 +2240,7 @@ def _registrar_pdf_original_revision(folio, numero, version, archivo_pdf):
     )
     creado = _drive_json(resultado, "guardar PDF original para revisión")
     _consultar_pdf_original_revision_cache.clear()
+    _tte_pdfs_expediente_cache.clear()
     try:
         _registrar_evento_borrador(folio, numero, int(version.get("Version") or 0),
                                    "PDF original de revisión cargado",
@@ -2313,6 +2314,7 @@ def _subir_pdf_archivado(folio, numero, version, pdf_bytes):
                  "Content-Length": str(len(pdf_bytes))}, timeout=120,
     )
     archivo = _drive_json(fin, "guardar PDF histórico")
+    _tte_pdfs_expediente_cache.clear()
     return archivo["id"], True
 
 
@@ -6421,15 +6423,71 @@ def _documentos_relacionados_revision_tte(oficio):
                     st.caption((documento.get("nombre") or "Oficio recibido") + " · Enlace pendiente")
 
 
-def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clave):
-    """Historial de revisión en tabla compacta: una acción por versión.
+@st.cache_data(ttl=75, max_entries=256, show_spinner=False)
+def _tte_pdfs_expediente_cache(area, folio, numero):
+    """Solo metadatos de los PDF del expediente: una consulta en lugar de una por versión.
 
-    El PDF se localiza únicamente cuando el usuario abre una fila. Ningún
-    enlace o descarga requiere guardar de nuevo archivos en Drive, y los
-    movimientos siguen preservados en EVENTOS_BORRADORES.
+    No descarga bytes ni convierte Word. La Tte. abre el PDF directamente
+    desde su enlace de Drive; Drive aplica los permisos originales de acceso.
     """
-    import html
+    if _area_activa_validada() != area:
+        raise PermissionError("No se pueden consultar PDFs de otra área.")
+    carpeta = _drive_carpeta_expediente(folio, numero)
+    sesion = _drive_sesion()
+    consulta = (f"'{carpeta}' in parents and mimeType = 'application/pdf' "
+                "and trashed = false")
+    archivos = {}
+    pagina = None
+    while True:
+        params = {
+            "q": consulta,
+            "fields": "nextPageToken,files(id,name,mimeType,webViewLink)",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+            "pageSize": 1000,
+        }
+        if pagina:
+            params["pageToken"] = pagina
+        respuesta = sesion.get("https://www.googleapis.com/drive/v3/files",
+                              params=params, timeout=30)
+        datos = _drive_json(respuesta, "consultar enlaces PDF del expediente")
+        for archivo in datos.get("files", []):
+            nombre = str(archivo.get("name") or "").strip()
+            drive_id = str(archivo.get("id") or "").strip()
+            if nombre and re.fullmatch(r"[A-Za-z0-9_-]{10,}", drive_id):
+                archivos[nombre] = {"id": drive_id,
+                                    "name": nombre,
+                                    "webViewLink": str(archivo.get("webViewLink") or "")}
+        pagina = str(datos.get("nextPageToken") or "")
+        if not pagina:
+            break
+    return archivos
 
+
+def _tte_pdf_de_version(archivos_pdf, version):
+    """Asocia el PDF original exacto; admite PDFs históricos ya archivados.
+
+    No usa nombres aproximados ni convierte Word: nunca abre el PDF de otra
+    versión por similitud de títulos.
+    """
+    try:
+        nombre_original = _nombre_pdf_original_revision(version)
+        original = archivos_pdf.get(nombre_original)
+        if original:
+            return original, "original"
+    except (ValueError, TypeError):
+        pass
+    nombre_historico = _nombre_pdf_archivado(version)
+    heredado = archivos_pdf.get(nombre_historico)
+    return (heredado, "historico") if heredado else (None, "sin_pdf")
+
+
+def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clave):
+    """Tabla con enlace directo: un clic abre el PDF ya guardado en Drive.
+
+    No hay botón intermedio, rerun al pulsar, generación de PDF ni descarga
+    privada previa. Se conserva Word como alternativa para versiones sin PDF.
+    """
     versiones = _borradores_expediente(folio, numero)
     vigente = next((v for v in versiones
                     if int(v.get("Version") or 0) == int(numero_vigente)), None)
@@ -6441,8 +6499,18 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
         st.caption("No hay versiones registradas.")
         return
 
+    # Los PDF de todo el expediente se consultan en una sola operación de
+    # metadatos (cacheada 75 s), no al pulsar cada enlace ni al descargar.
+    try:
+        pdfs = _tte_pdfs_expediente_cache(_area_activa_validada(),
+                                         str(folio), str(numero))
+    except Exception as error:
+        pdfs = {}
+        st.caption("No se pudieron localizar los PDF en Drive: "
+                   + _mensaje_error_sheets(error)
+                   + ". Los enlaces Word disponibles siguen activos.")
+
     st.markdown("""<style>
-    /* Todo este estilo está limitado al historial de revisión de la Tte. */
     [class*="st-key-tte_historial_panel_"] .tte-hist-tabla-cabecera {
       display:grid;grid-template-columns:.80fr 2.65fr 1.15fr 1.55fr 1.48fr;
       align-items:center;gap:9px;background:#edf3f8;color:#28455c;
@@ -6456,7 +6524,9 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
     [class*="st-key-tte_historial_panel_"] .tte-hist-version {
       color:#145784;font-size:14px;font-weight:850;
     }
-    [class*="st-key-tte_historial_panel_"] .tte-hist-nombre {font-weight:750;color:#1c364e;}
+    [class*="st-key-tte_historial_panel_"] .tte-hist-nombre {
+      font-weight:750;color:#1c364e;
+    }
     [class*="st-key-tte_historial_panel_"] .tte-hist-estado {
       display:inline-block;margin-top:5px;padding:3px 7px;border-radius:99px;
       background:#e5f2ea;color:#246641;font-size:10px;font-weight:760;
@@ -6469,9 +6539,8 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
       border-radius:10px!important;padding:11px 13px!important;
       margin:0 0 9px!important;box-shadow:none!important;
     }
-    [class*="st-key-tte_hist_fila_"][class*="_abierta"] {
-      border-color:#8db0ca!important;background:#f8fbff!important;
-      box-shadow:0 3px 9px rgba(20,56,80,.05)!important;
+    [class*="st-key-tte_hist_fila_"][class*="_vigente"] {
+      border-left:3px solid #c39947!important;background:#fcfdfd!important;
     }
     [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"] {
       align-items:center!important;gap:9px!important;
@@ -6479,30 +6548,17 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
     [class*="st-key-tte_hist_fila_"] [data-testid="stColumn"] {
       min-width:0!important;
     }
-    [class*="st-key-tte_hist_fila_"] button {
+    [class*="st-key-tte_hist_fila_"] a[data-testid="stLinkButton"] {
       border:1px solid #b6cad9!important;background:#f4f9fc!important;
       border-radius:8px!important;color:#1b5273!important;
       font-size:11px!important;font-weight:750!important;min-height:36px!important;
-      padding:6px 8px!important;white-space:normal!important;
+      padding:6px 8px!important;text-align:center!important;
     }
-    [class*="st-key-tte_hist_fila_"] button:hover {
+    [class*="st-key-tte_hist_fila_"] a[data-testid="stLinkButton"]:hover {
       background:#e8f2f9!important;border-color:#729db9!important;
     }
-    [class*="st-key-tte_hist_archivos_"] {
-      border-top:1px solid #d5e3ee!important;padding:13px 3px 4px!important;
-      margin-top:11px!important;
-    }
-    [class*="st-key-tte_hist_archivos_"] .tte-hist-archivos-titulo {
-      color:#193b57;font-size:12px;font-weight:800;margin:0 0 10px;
-    }
-    [class*="st-key-tte_hist_archivos_"] a[data-testid="stLinkButton"] {
-      border-radius:8px!important;
-    }
-    [class*="st-key-tte_hist_archivos_"] [data-testid="stDownloadButton"] button {
-      background:#f8fafc!important;color:#254966!important;
-    }
     [class*="st-key-tte_historial_panel_"] .tte-hist-instruccion {
-      color:#6a7d8d;font-size:11px;margin:6px 0 0;
+      color:#6a7d8d;font-size:11px;margin:7px 0 0;
     }
     @media(max-width:950px) {
       [class*="st-key-tte_historial_panel_"] .tte-hist-tabla-cabecera {display:none;}
@@ -6518,7 +6574,6 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
         unsafe_allow_html=True,
     )
 
-    estado_clave = f"tte_hist_fila_abierta_{clave}"
     for item in filas:
         n = int(item.get("Version") or 0)
         nombre = Path(str(item.get("Nombre") or "Documento Word")).name
@@ -6526,9 +6581,12 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
         remitente = str(item.get("Usuario") or "—")
         id_word = str(item.get("Drive ID") or "").strip()
         clave_fila = f"v{n:02d}_{hashlib.sha256(id_word.encode('utf-8')).hexdigest()[:9]}"
-        abierta = st.session_state.get(estado_clave) == clave_fila
+        archivo_pdf, tipo_pdf = _tte_pdf_de_version(pdfs, item)
+        url_pdf = _enlace_pdf_drive(archivo_pdf) if archivo_pdf else None
+        url_word = (f"https://drive.google.com/file/d/{id_word}/view"
+                    if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word) else None)
 
-        with st.container(key=f"tte_hist_fila_{clave}_{clave_fila}_{'abierta' if abierta else 'cerrada'}"):
+        with st.container(key=f"tte_hist_fila_{clave}_{clave_fila}_{'vigente' if n == numero_vigente else 'anterior'}"):
             col_version, col_nombre, col_usuario, col_fecha, col_accion = st.columns(
                 [0.80, 2.65, 1.15, 1.55, 1.48], gap="small", vertical_alignment="center")
             with col_version:
@@ -6543,6 +6601,8 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
                     f'<div class="tte-hist-celda tte-hist-nombre" title="{html.escape(nombre, quote=True)}">'
                     f'{html.escape(nombre)}</div>', unsafe_allow_html=True,
                 )
+                if tipo_pdf == "historico":
+                    st.caption("PDF histórico · copia de lectura")
             with col_usuario:
                 st.markdown(f'<div class="tte-hist-celda">{html.escape(remitente)}</div>',
                             unsafe_allow_html=True)
@@ -6550,104 +6610,18 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
                 st.markdown(f'<div class="tte-hist-celda">{html.escape(fecha or "—")}</div>',
                             unsafe_allow_html=True)
             with col_accion:
-                if st.button("Abrir documento", key=f"tte_hist_abrir_{clave}_{clave_fila}",
-                             use_container_width=True):
-                    st.session_state[estado_clave] = None if abierta else clave_fila
-                    st.rerun()
-
-            # Los accesos se muestran DENTRO de la fila elegida, no en un bloque
-            # inferior que duplica todo el historial para todas las versiones.
-            if abierta:
-                with st.container(key=f"tte_hist_archivos_{clave}_{clave_fila}"):
-                    st.markdown(
-                        f'<div class="tte-hist-archivos-titulo">Archivos de V{n:02d} · '
-                        f'{html.escape(nombre)}</div>', unsafe_allow_html=True)
-                    col_word, col_pdf = st.columns(2, gap="medium")
-                    with col_word:
-                        st.markdown("**Word editable (.docx)**")
-                        if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word):
-                            st.link_button("Abrir Word ↗",
-                                f"https://drive.google.com/file/d/{id_word}/view",
-                                use_container_width=True)
-                            if st.button("Preparar descarga Word",
-                                    key=f"tte_hist_preparar_word_{clave}_{clave_fila}",
-                                    use_container_width=True):
-                                try:
-                                    with st.spinner("Recuperando Word..."):
-                                        st.session_state[f"tte_hist_word_bytes_{clave}_{clave_fila}"] = (
-                                            _descargar_docx_drive(id_word))
-                                except Exception as error:
-                                    st.error("No se pudo recuperar Word: " + _mensaje_error_sheets(error))
-                            bytes_word = st.session_state.get(f"tte_hist_word_bytes_{clave}_{clave_fila}")
-                            if bytes_word:
-                                st.download_button("Descargar Word", data=bytes_word,
-                                    file_name=(nombre if nombre.lower().endswith(".docx") else nombre + ".docx"),
-                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    key=f"tte_hist_desc_word_{clave}_{clave_fila}", use_container_width=True)
-                        else:
-                            st.caption("Word no disponible para esta versión.")
-
-                    with col_pdf:
-                        st.markdown("**PDF de revisión (.pdf)**")
-                        archivo_pdf = None
-                        heredado = False
-                        try:
-                            if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word):
-                                archivo_pdf = _buscar_pdf_original_revision(folio, numero, item)
-                                if archivo_pdf is None:
-                                    archivo_pdf = _buscar_pdf_archivado(folio, numero, item)
-                                    heredado = archivo_pdf is not None
-                        except Exception as error:
-                            st.warning("No se pudo consultar el PDF: " + _mensaje_error_sheets(error))
-                        if archivo_pdf:
-                            id_pdf = str(archivo_pdf.get("id") or "")
-                            try:
-                                st.link_button("Ver PDF ↗", _enlace_pdf_drive(archivo_pdf),
-                                               use_container_width=True)
-                            except Exception as error:
-                                st.warning("Enlace PDF no disponible: " + str(error))
-                            if heredado:
-                                st.caption("PDF histórico convertido; verifica su formato antes de imprimir.")
-                            if st.button("Preparar descarga PDF",
-                                    key=f"tte_hist_preparar_pdf_{clave}_{clave_fila}",
-                                    use_container_width=True):
-                                try:
-                                    with st.spinner("Recuperando PDF..."):
-                                        st.session_state[f"tte_hist_pdf_bytes_{clave}_{clave_fila}"] = (
-                                            _descargar_pdf_privado(id_pdf))
-                                except Exception as error:
-                                    st.error("No se pudo recuperar PDF: " + _mensaje_error_sheets(error))
-                            bytes_pdf = st.session_state.get(f"tte_hist_pdf_bytes_{clave}_{clave_fila}")
-                            if bytes_pdf:
-                                st.download_button("Descargar PDF", data=bytes_pdf,
-                                    file_name=Path(str(archivo_pdf.get("name") or "documento.pdf")).name,
-                                    mime="application/pdf",
-                                    key=f"tte_hist_desc_pdf_{clave}_{clave_fila}", use_container_width=True)
-                                if st.toggle("Vista previa del PDF", value=False,
-                                             key=f"tte_hist_vista_pdf_{clave}_{clave_fila}"):
-                                    _mostrar_pdf_privado(bytes_pdf, f"tte_hist_visor_{clave}_{clave_fila}")
-                        else:
-                            st.caption("Esta versión no tiene un PDF asociado en Drive.")
-
-                    # Trazabilidad conservada; solo se consulta si se solicita.
-                    if st.toggle("Mostrar movimientos de esta versión", value=False,
-                                 key=f"tte_hist_movimientos_{clave}_{clave_fila}"):
-                        try:
-                            eventos = _eventos_expediente(folio, numero)
-                            agrupados, _ = _eventos_agrupados_por_version(eventos)
-                            movimientos = agrupados.get(n, [])
-                            if movimientos:
-                                _mostrar_movimientos_version(movimientos, n,
-                                                             dentro_de_detalle=True)
-                            else:
-                                st.caption("No hay movimientos asociados a esta versión.")
-                        except Exception as error:
-                            st.warning("No se pudieron consultar los movimientos: "
-                                       + _mensaje_error_sheets(error))
+                if url_pdf:
+                    st.link_button("Abrir documento ↗", url_pdf, use_container_width=True)
+                elif url_word:
+                    st.link_button("Abrir Word ↗", url_word, use_container_width=True)
+                    st.caption("Sin PDF asociado")
+                else:
+                    st.caption("Archivo no disponible")
 
     st.markdown(
-        '<p class="tte-hist-instruccion">Selecciona «Abrir documento» para consultar '
-        'el Word o PDF de una versión. Los archivos anteriores permanecen conservados.</p>',
+        '<p class="tte-hist-instruccion">El PDF se abre directamente en Drive, '
+        'sin preparación ni conversión en el servidor. La versión vigente aparece primera. '
+        'Si no existe PDF, se ofrece el Word original.</p>',
         unsafe_allow_html=True,
     )
 
@@ -6967,8 +6941,21 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                         '</div><span class="tte-ready-chip">✓ Para revisión</span></div>',
                         unsafe_allow_html=True,
                     )
-                    # Reutilizamos el visor privado: descarga bajo demanda y PDF
-                    # original subido por el responsable (no conversión automática).
+                    # Vista inmediata del PDF original, sin pedir "Preparar PDF".
+                    # El lector puede usar las descargas privadas tradicionales
+                    # más abajo si realmente necesita guardar un archivo local.
+                    try:
+                        pdfs_directos = _tte_pdfs_expediente_cache(
+                            _area_activa_validada(), folio, numero)
+                        pdf_vigente, _ = _tte_pdf_de_version(pdfs_directos, registro)
+                    except Exception:
+                        pdf_vigente = None
+                    if pdf_vigente:
+                        st.link_button("↗ Abrir PDF de la versión vigente",
+                                       _enlace_pdf_drive(pdf_vigente),
+                                       use_container_width=True)
+                    # Descargas y visor privados existentes: se conservan,
+                    # pero no son necesarios para consultar el PDF en Drive.
                     _botones_word_y_pdf(drive_id, nombre, f"tte_{folio}_{numero}_{version}",
                                         folio=folio, numero=numero, version=version)
 
@@ -8275,6 +8262,7 @@ def _setf_enviar_entrega_mesa_a_tte(folio, numero, entrega_id):
         if str(renombrado.get("id") or "") != id_pdf:
             raise RuntimeError("Drive no confirmó el PDF de la versión enviada.")
         _consultar_pdf_original_revision_cache.clear()
+        _tte_pdfs_expediente_cache.clear()
 
     if nueva_version:
         hoja_borradores.append_row([
