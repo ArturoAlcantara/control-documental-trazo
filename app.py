@@ -9074,14 +9074,17 @@ def _setf_vista_pendientes_generales():
 # =========================================================
 # Alondra y Daniel gestionan las actividades; el resto de SETF consulta.
 # Cada actividad conserva su PROPIO porcentaje, sin promedios ficticios.
-# AVANCES_SETF_APP añade la columna L sin modificar las 11 anteriores.
+# AVANCES_SETF_APP conserva las columnas originales y añade campos de
+# finalización y baja (sin borrado físico de filas).
 
 _COLUMNAS_AVANCES_SETF_ANTERIORES = [
     "Id", "Titulo", "Descripcion", "Responsable", "Fecha objetivo",
     "Prioridad", "Estatus", "Creado por", "Creado en",
     "Actualizado por", "Actualizado en",
 ]
-_COLUMNAS_AVANCES_SETF = _COLUMNAS_AVANCES_SETF_ANTERIORES + ["Avance %"]
+_COLUMNAS_AVANCES_SETF = _COLUMNAS_AVANCES_SETF_ANTERIORES + [
+    "Avance %", "Completado en", "Eliminado por", "Eliminado en",
+]
 _ESTADOS_AVANCES_SETF = ("Pendiente", "En proceso", "Completado")
 _EDITOR_AVANCES_SETF = frozenset({"alondra", "daniel"})
 
@@ -9161,9 +9164,10 @@ def _avances_setf_estado_visual(tarea):
 
 @st.cache_resource(show_spinner=False)
 def _avances_setf_hoja():
-    """Migración conservadora: añade solo la columna 'Avance %' en L.
+    """Migración incremental: columnas históricas intactas, añade solo faltantes.
 
-    No borra, reordena ni sobrescribe las tareas ya registradas.
+    Se aceptan los esquemas anteriores A:K y A:L sin perder información.
+    Nunca modifica datos existentes de las tareas.
     """
     libro = conectar_google_sheets_por_area("setf").spreadsheet
     try:
@@ -9175,17 +9179,27 @@ def _avances_setf_hoja():
         hoja.append_row(_COLUMNAS_AVANCES_SETF, value_input_option="RAW")
 
     encabezados = hoja.row_values(1)
-    if encabezados == _COLUMNAS_AVANCES_SETF_ANTERIORES:
-        # Los antiguos datos de A:K se conservan; la nueva columna queda
-        # vacía para los registros previos, hasta que se capture su avance.
+    # Solo completar columnas propias si son exactamente un prefijo del esquema.
+    # Encabezados desconocidos se rechazan: jamás sobrescribir otra información.
+    if not (len(_COLUMNAS_AVANCES_SETF_ANTERIORES) <= len(encabezados)
+            <= len(_COLUMNAS_AVANCES_SETF)
+            and encabezados == _COLUMNAS_AVANCES_SETF[:len(encabezados)]):
+        raise ValueError(
+            "AVANCES_SETF_APP tiene encabezados no reconocidos; "
+            "verifica las columnas A:O antes de continuar. No se cambió la hoja."
+        )
+    if len(encabezados) < len(_COLUMNAS_AVANCES_SETF):
         if hoja.col_count < len(_COLUMNAS_AVANCES_SETF):
             hoja.add_cols(len(_COLUMNAS_AVANCES_SETF) - hoja.col_count)
-        hoja.update(range_name="L1", values=[["Avance %"]], value_input_option="RAW")
-        encabezados = hoja.row_values(1)
-    if encabezados != _COLUMNAS_AVANCES_SETF:
-        raise ValueError(
-            "AVANCES_SETF_APP tiene columnas distintas a las esperadas. "
-            "No se modificaron sus registros; revisa los encabezados A:L."
+        # Existe la cabecera conocida y se completan exclusivamente nuevas columnas.
+        inicio = len(encabezados) + 1
+        def letra(n):
+            # Dentro del esquema actual la columna máxima es O.
+            return chr(ord("A") + n - 1)
+        hoja.update(
+            range_name=f"{letra(inicio)}1:{letra(len(_COLUMNAS_AVANCES_SETF))}1",
+            values=[_COLUMNAS_AVANCES_SETF[len(encabezados):]],
+            value_input_option="RAW",
         )
     return hoja
 
@@ -9200,7 +9214,7 @@ def _avances_setf_usuario():
 
 
 def _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo, prioridad, avance=0):
-    """Una tarea, un avance individual y una sola escritura a Sheets."""
+    """Crea una tarea; si nace al 100%, registra su fecha real de finalización."""
     import uuid
     _avances_setf_exigir_edicion()
     titulo = str(titulo).strip()
@@ -9220,39 +9234,145 @@ def _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo, priori
         uuid.uuid4().hex, titulo, descripcion, responsable,
         fecha_objetivo.isoformat(), prioridad, _avances_setf_estado_de_porcentaje(avance),
         _avances_setf_usuario(), fecha, _avances_setf_usuario(), fecha, avance,
+        fecha if avance == 100 else "", "", "",
     ]
     _avances_setf_hoja().append_row(fila, value_input_option="RAW")
     _avances_setf_leer_registros.clear()
     return fila[0]
 
-
-def _avances_setf_actualizar_porcentaje(identificador, avance):
-    """Actualiza únicamente estado, auditoría y % de la actividad indicada."""
-    _avances_setf_exigir_edicion()
+def _avances_setf_fila_actual(identificador):
+    """Localiza una tarea única en Sheets y comprueba que no esté dada de baja."""
     import re as _re
-    if not _re.fullmatch(r"[0-9a-f]{32}", str(identificador or "")):
+    _avances_setf_exigir_edicion()
+    identificador = str(identificador or "")
+    if not _re.fullmatch(r"[0-9a-f]{32}", identificador):
         raise ValueError("La actividad no tiene un identificador válido.")
-    avance = _avances_setf_validar_porcentaje(avance)
     hoja = _avances_setf_hoja()
-    ids = hoja.col_values(1)  # Lectura fresca para localizar la fila correcta.
+    ids = hoja.col_values(1)  # Lectura fresca al modificar, no caché de pantalla.
     coincidencias = [i + 1 for i, valor in enumerate(ids) if valor == identificador]
     if len(coincidencias) != 1:
-        raise ValueError("La actividad ya no existe o tiene un ID duplicado. Actualiza la agenda.")
+        raise ValueError("La actividad no existe o el ID está duplicado. Actualiza la agenda.")
     fila = coincidencias[0]
-    estado = _avances_setf_estado_de_porcentaje(avance)
     actual = hoja.row_values(fila)
+    if len(actual) > 14 and str(actual[14] or "").strip():
+        raise ValueError("Esta actividad ya fue eliminada. Actualiza la agenda.")
+    return hoja, fila, actual
+
+
+def _avances_setf_fecha_completado(actual, avance_nuevo, fecha_actual):
+    """Solo asigna fecha en transición a 100. Al reabrir, limpia la fecha.
+
+    No inventa fechas de tareas históricas que ya estaban completadas.
+    """
+    estado_anterior = str(actual[6] if len(actual) > 6 else "").strip()
+    avance_anterior = str(actual[11] if len(actual) > 11 else "").strip()
+    ya_completada = estado_anterior == "Completado" or avance_anterior in ("100", "100.0")
+    fecha_previa = str(actual[12] if len(actual) > 12 else "").strip()
+    if avance_nuevo == 100:
+        return fecha_previa if ya_completada else fecha_actual
+    return ""
+
+
+def _avances_setf_editar(identificador, titulo, descripcion, responsable,
+                         fecha_objetivo, prioridad, avance, nueva_nota=""):
+    """Edita tarea y notas sin tocar autoría ni fecha de alta.
+
+    'Descripción / notas' puede corregirse. Una nota adicional se añade con
+    usuario y fecha para conservar lo que se escribió antes.
+    """
+    _avances_setf_exigir_edicion()
+    titulo = str(titulo or "").strip()
+    descripcion = str(descripcion or "").strip()
+    responsable = str(responsable or "").strip()
+    nueva_nota = str(nueva_nota or "").strip()
+    if not 3 <= len(titulo) <= 180:
+        raise ValueError("El título debe tener entre 3 y 180 caracteres.")
+    if not 1 <= len(responsable) <= 120:
+        raise ValueError("Indica un responsable (máximo 120 caracteres).")
+    if prioridad not in ("Normal", "Alta", "Urgente"):
+        raise ValueError("La prioridad no es válida.")
+    if not hasattr(fecha_objetivo, "isoformat"):
+        raise ValueError("Selecciona una fecha de compromiso válida.")
+    if len(nueva_nota) > 600:
+        raise ValueError("La nueva nota no debe superar 600 caracteres.")
+    avance = _avances_setf_validar_porcentaje(avance)
+    hoja, fila, actual = _avances_setf_fila_actual(identificador)
+    ahora = _reuniones_ahora().isoformat(timespec="seconds")
+    usuario = _avances_setf_usuario()
+    if nueva_nota:
+        sello = _reuniones_ahora().strftime("%d/%m/%Y %H:%M")
+        descripcion += ("\n\n" if descripcion else "") + f"[{sello} · {usuario}] {nueva_nota}"
+    if len(descripcion) > 12000:
+        raise ValueError("La descripción/notas superan 12,000 caracteres. Resume notas antiguas.")
+    fecha_completo = _avances_setf_fecha_completado(actual, avance, ahora)
+    hoja.batch_update([
+        {"range": f"B{fila}:G{fila}",
+         "values": [[titulo, descripcion, responsable, fecha_objetivo.isoformat(),
+                      prioridad, _avances_setf_estado_de_porcentaje(avance)]]},
+        {"range": f"J{fila}:M{fila}",
+         "values": [[usuario, ahora, avance, fecha_completo]]},
+    ], value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+
+
+def _avances_setf_eliminar(identificador):
+    """Baja lógica con autor y fecha: se oculta de la agenda sin borrar la fila."""
+    hoja, fila, _ = _avances_setf_fila_actual(identificador)
+    ahora = _reuniones_ahora().isoformat(timespec="seconds")
+    usuario = _avances_setf_usuario()
+    hoja.batch_update([
+        {"range": f"J{fila}:K{fila}", "values": [[usuario, ahora]]},
+        {"range": f"N{fila}:O{fila}", "values": [[usuario, ahora]]},
+    ], value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+
+
+def _avances_setf_fecha_hora_legible(fecha):
+    """Fecha local tal como quedó registrada en Sheets, sin reconstruir históricos."""
+    texto = str(fecha or "").strip()
+    if not texto:
+        return "Sin fecha registrada"
+    try:
+        return datetime.fromisoformat(texto).strftime("%d/%m/%Y, %H:%M")
+    except (ValueError, TypeError):
+        return texto
+
+
+def _avances_setf_fecha_input(fecha):
+    """Evita que una fecha antigua mal formada impida abrir el editor."""
+    try:
+        return datetime.strptime(str(fecha)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return _reuniones_ahora().date()
+
+
+def _avances_setf_resumen_notas(texto, limite=175):
+    """Solo una línea breve en checklist, sin extender la altura de una fila."""
+    lineas = [t.strip() for t in str(texto or "").splitlines() if t.strip()]
+    if not lineas:
+        return ""
+    contenido = lineas[-1]
+    return contenido if len(contenido) <= limite else contenido[:limite - 1].rstrip() + "…"
+
+
+def _avances_setf_actualizar_porcentaje(identificador, avance):
+    """Actualiza porcentaje y registra fecha al alcanzar 100% por primera vez."""
+    _avances_setf_exigir_edicion()
+    avance = _avances_setf_validar_porcentaje(avance)
+    hoja, fila, actual = _avances_setf_fila_actual(identificador)
+    estado = _avances_setf_estado_de_porcentaje(avance)
     estado_actual = actual[6] if len(actual) > 6 else ""
     avance_actual = actual[11] if len(actual) > 11 else ""
     if estado_actual == estado and str(avance_actual).strip() == str(avance):
         return
-    fecha = _reuniones_ahora().isoformat(timespec="seconds")
+    ahora = _reuniones_ahora().isoformat(timespec="seconds")
+    fecha_completo = _avances_setf_fecha_completado(actual, avance, ahora)
     hoja.batch_update([
         {"range": f"G{fila}", "values": [[estado]]},
-        {"range": f"J{fila}:L{fila}",
-         "values": [[_avances_setf_usuario(), fecha, avance]]},
+        {"range": f"J{fila}:M{fila}",
+         "values": [[_avances_setf_usuario(), ahora, avance, fecha_completo]]},
     ], value_input_option="RAW")
     _avances_setf_leer_registros.clear()
-
 
 def _avances_setf_actualizar_estado(identificador, estado):
     """Compatibilidad con llamadas antiguas; el % es el dato principal."""
@@ -9447,7 +9567,7 @@ def _setf_vista_avances():
     .setf-av152-graf-nav {text-align:center;color:#536d7c;font-weight:760;
        font-size:12px;padding-top:7px}
     [class*="st-key-setf_avances_v152_graficas"] button {border-radius:8px!important}
-    .setf-av152-tabla-cabecera {display:grid;grid-template-columns:2.1fr 1.2fr 1fr .8fr;
+    .setf-av152-tabla-cabecera {display:grid;grid-template-columns:2.1fr 1.2fr 1fr 1.05fr;
        background:#f4f6f9;color:#536b7b;font-weight:820;font-size:13px;
        gap:12px;padding:14px 15px;border-radius:8px;margin:12px 0 6px}
     [class*="st-key-setf_avances_v152_fila_"] {
@@ -9460,6 +9580,21 @@ def _setf_vista_avances():
     .setf-av152-progreso {height:10px;background:#e7ebef;border-radius:9px;overflow:hidden;margin:9px 0 6px}
     .setf-av152-progreso > span {display:block;height:100%;background:var(--color-actividad);border-radius:9px}
     .setf-av152-pct {font-weight:830;color:#173d56;font-size:15px}
+    .setf-av152-completado {font-size:12.8px;font-weight:750;color:#27734e;
+       margin-top:7px;line-height:1.4}
+    [class*="st-key-setf_avances_v152_checklist"] [data-testid="stPopover"] button {
+       min-height:36px!important;white-space:normal!important;
+    }
+    [class*="st-key-setf_avances_panel_edicion"] {
+       padding:16px 18px!important;background:#f9fbfe!important;
+       border:1px solid #ccdce8!important;border-radius:11px!important;
+       margin:14px 0 8px!important;
+    }
+    [class*="st-key-setf_avances_panel_baja"] {
+       padding:14px 18px!important;background:#fff7f2!important;
+       border:1px solid #e9b9a8!important;border-radius:11px!important;
+       margin:14px 0 8px!important;
+    }
     .setf-av152-vacio {padding:22px;background:#f9fbfd;border:1px dashed #d4e0e8;
        border-radius:10px;text-align:center;font-size:12px;color:#617987}
     /* Aislar separaciones en Avances, sin alterar la distribución superior del sitio. */
@@ -9518,7 +9653,7 @@ def _setf_vista_avances():
     st.markdown("""<div class="setf-av152-hero">
         <div class="setf-av152-hero-icon">☷</div>
         <div><h2>Avances de la mesa</h2>
-        <p>Agenda y seguimiento por porcentaje · Resumen histórico, sin reinicio semanal.</p></div>
+        <p>Agenda y seguimiento por porcentaje · Acumulado de actividades vigentes, sin reinicio semanal.</p></div>
         </div>""", unsafe_allow_html=True)
 
     try:
@@ -9527,7 +9662,11 @@ def _setf_vista_avances():
         st.error("No se pudo consultar la agenda de avances: " + str(error))
         st.info("Verifica la pestaña AVANCES_SETF_APP de Google Sheets.")
         return
-    tareas = [t for t in tareas if str(t.get("Id") or "").strip()]
+    # La baja es reversible administrativamente desde Sheets, pero las tareas
+    # eliminadas no aparecen ni cuentan en los indicadores de la agenda.
+    tareas = [t for t in tareas
+             if str(t.get("Id") or "").strip()
+             and not str(t.get("Eliminado en") or "").strip()]
     # Indicadores históricos: la hoja almacena TODAS las tareas; no hay reinicio
     # semanal ni filtro temporal sobre los contadores. Los tres estados
     # representan la situación actual de ese histórico completo.
@@ -9708,23 +9847,33 @@ def _setf_vista_avances():
                 encargado = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
                 fecha = html.escape(_avances_setf_fecha_legible(tarea.get("Fecha objetivo")))
                 prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
-                descripcion = html.escape(str(tarea.get("Descripcion") or "").strip())
+                descripcion = html.escape(_avances_setf_resumen_notas(tarea.get("Descripcion")))
                 porcentaje = _avances_setf_porcentaje_registrado(tarea)
                 porcentaje_seguro = porcentaje if porcentaje is not None else 0
                 estado = _avances_setf_estado_visual(tarea)
                 clase = ("completada" if estado == "Completado" else
                          "proceso" if estado == "En proceso" else "pendiente")
                 color = colores_actividad.get(ident, _avances_setf_color_actividad(tarea))
+                fecha_cierre_raw = str(tarea.get("Completado en") or "").strip()
+                if estado == "Completado":
+                    fecha_cierre = (_avances_setf_fecha_hora_legible(fecha_cierre_raw)
+                                    if fecha_cierre_raw else "Sin fecha histórica registrada")
+                    texto_cierre = (f"✓ Completada el {fecha_cierre}" if fecha_cierre_raw
+                                    else f"✓ Completada · {fecha_cierre}")
+                else:
+                    texto_cierre = ""
                 with st.container(key=f"setf_avances_v152_fila_{ident}"):
                     c_tarea, c_encargado, c_progreso, c_accion = st.columns(
-                        [2.1, 1.2, 1.0, 0.8], gap="small", vertical_alignment="center")
+                        [2.1, 1.2, 1.0, 1.05], gap="small", vertical_alignment="center")
                     with c_tarea:
                         st.markdown(
                             f'<div class="setf-av152-tarea">'
                             f'{"☑" if estado == "Completado" else "☐"} {nombre}</div>'
                             + (f'<div class="setf-av152-meta">{descripcion}</div>' if descripcion else "")
                             + f'<div class="setf-av152-meta">Prioridad: {prioridad} · '
-                            f'<span class="setf-av152-chip {clase}">{html.escape(estado)}</span></div>',
+                            f'<span class="setf-av152-chip {clase}">{html.escape(estado)}</span></div>'
+                            + (f'<div class="setf-av152-completado">{html.escape(texto_cierre)}'
+                               f'</div>' if texto_cierre else ""),
                             unsafe_allow_html=True)
                     with c_encargado:
                         st.markdown(f'<div class="setf-av152-meta">◉ {encargado}</div>'
@@ -9737,23 +9886,111 @@ def _setf_vista_avances():
                                     unsafe_allow_html=True)
                     with c_accion:
                         if editor:
-                            with st.expander("Editar %", expanded=False):
-                                with st.form(f"setf_avances_editar_form_{ident}"):
-                                    nuevo = st.number_input("Porcentaje", min_value=0, max_value=100,
-                                                            value=porcentaje_seguro, step=1,
-                                                            key=f"setf_avances_editar_valor_{ident}")
-                                    guardar = st.form_submit_button("Guardar", use_container_width=True)
-                                if guardar:
-                                    try:
-                                        _avances_setf_actualizar_porcentaje(ident, nuevo)
-                                        st.session_state["setf_avances_mensaje"] = "Porcentaje actualizado."
-                                        # En la siguiente lectura, el estado puede cambiar;
-                                        # las gráficas se recalculan con el porcentaje real.
-                                        st.rerun()
-                                    except Exception as error:
-                                        st.error("No se pudo actualizar el avance: " + str(error))
+                            with st.popover("Editar / eliminar", use_container_width=True):
+                                if st.button("✎ Editar tarea", key=f"av_ed_{ident}",
+                                             use_container_width=True):
+                                    st.session_state["setf_avances_id_edicion"] = ident
+                                    st.session_state.pop("setf_avances_id_baja", None)
+                                    st.rerun()
+                                if st.button("🗑 Eliminar", key=f"av_baja_{ident}",
+                                             use_container_width=True):
+                                    st.session_state["setf_avances_id_baja"] = ident
+                                    st.session_state.pop("setf_avances_id_edicion", None)
+                                    st.rerun()
                         else:
                             st.caption("Consulta")
+
+            # Un editor por vez: evita cinco formularios y reduce el trabajo
+            # de Streamlit. Se conserva el texto original en la misma hoja.
+            id_edicion = st.session_state.get("setf_avances_id_edicion")
+            seleccion_edicion = next((t for t in tareas if t.get("Id") == id_edicion), None)
+            if editor and seleccion_edicion is not None:
+                with st.container(key="setf_avances_panel_edicion"):
+                    st.markdown("#### ✎ Editar actividad")
+                    st.caption("Actualiza los datos o agrega notas sin perder las anteriores.")
+                    with st.form(f"setf_avances_edicion_form_{id_edicion}"):
+                        titulo_edit = st.text_input(
+                            "Actividad o pendiente", value=str(seleccion_edicion.get("Titulo") or ""),
+                            max_chars=180)
+                        col_resp_edit, col_fecha_edit = st.columns(2, gap="small")
+                        with col_resp_edit:
+                            encargado_edit = st.text_input(
+                                "Encargado", value=str(seleccion_edicion.get("Responsable") or ""),
+                                max_chars=120)
+                        with col_fecha_edit:
+                            fecha_edit = st.date_input(
+                                "Fecha compromiso", value=_avances_setf_fecha_input(
+                                    seleccion_edicion.get("Fecha objetivo")), format="DD/MM/YYYY")
+                        col_prior_edit, col_avance_edit = st.columns(2, gap="small")
+                        with col_prior_edit:
+                            prio_actual = str(seleccion_edicion.get("Prioridad") or "Normal")
+                            prioridades = ("Normal", "Alta", "Urgente")
+                            prio_edit = st.selectbox("Prioridad", prioridades,
+                                                     index=prioridades.index(prio_actual)
+                                                     if prio_actual in prioridades else 0)
+                        with col_avance_edit:
+                            porcentaje_actual = _avances_setf_porcentaje_registrado(seleccion_edicion)
+                            pct_edit = st.number_input(
+                                "Avance (%)", min_value=0, max_value=100,
+                                value=porcentaje_actual if porcentaje_actual is not None else 0,
+                                step=1)
+                        descripcion_edit = st.text_area(
+                            "Comentarios / notas existentes (editables)",
+                            value=str(seleccion_edicion.get("Descripcion") or ""),
+                            height=120, max_chars=12000,
+                            help="Puedes corregir las notas anteriores directamente.")
+                        nueva_nota = st.text_area(
+                            "Agregar una nota nueva (opcional)", height=75,
+                            max_chars=600,
+                            placeholder="Ej. Se confirmó la entrega; falta el visto bueno.",
+                            help="Se añadirá al final con fecha y usuario, sin borrar las notas anteriores.")
+                        guardar_edicion = st.form_submit_button(
+                            "Guardar cambios", use_container_width=True)
+                    col_cancelar, _ = st.columns([1, 3], gap="small")
+                    with col_cancelar:
+                        cancelar_edicion = st.button("Cancelar edición", key="setf_avances_cancelar_edicion")
+                    if guardar_edicion:
+                        try:
+                            _avances_setf_editar(
+                                id_edicion, titulo_edit, descripcion_edit, encargado_edit,
+                                fecha_edit, prio_edit, pct_edit, nueva_nota,
+                            )
+                            st.session_state.pop("setf_avances_id_edicion", None)
+                            st.session_state["setf_avances_mensaje"] = "Actividad y notas actualizadas."
+                            st.rerun()
+                        except Exception as error:
+                            st.error("No se pudieron guardar los cambios: " + str(error))
+                    if cancelar_edicion:
+                        st.session_state.pop("setf_avances_id_edicion", None)
+                        st.rerun()
+
+            # Eliminación rápida con confirmación: nunca borra físicamente la
+            # fila de Sheets y protege contra clics accidentales.
+            id_baja = st.session_state.get("setf_avances_id_baja")
+            seleccion_baja = next((t for t in tareas if t.get("Id") == id_baja), None)
+            if editor and seleccion_baja is not None:
+                with st.container(key="setf_avances_panel_baja"):
+                    titulo_baja = str(seleccion_baja.get("Titulo") or "esta actividad")
+                    st.warning(f"¿Eliminar «{titulo_baja}» de la agenda? Ya no aparecerá "
+                               "en el checklist ni en las gráficas.")
+                    col_si, col_no = st.columns([1, 1], gap="small")
+                    with col_si:
+                        confirmar = st.button("Sí, eliminar", key="setf_avances_confirmar_baja",
+                                              use_container_width=True)
+                    with col_no:
+                        cancelar = st.button("Cancelar", key="setf_avances_cancelar_baja",
+                                             use_container_width=True)
+                    if confirmar:
+                        try:
+                            _avances_setf_eliminar(id_baja)
+                            st.session_state.pop("setf_avances_id_baja", None)
+                            st.session_state["setf_avances_mensaje"] = "Actividad eliminada de la agenda."
+                            st.rerun()
+                        except Exception as error:
+                            st.error("No se pudo eliminar la actividad: " + str(error))
+                    if cancelar:
+                        st.session_state.pop("setf_avances_id_baja", None)
+                        st.rerun()
             st.caption(f"Mostrando {inicio+1}–{fin} de {len(filtradas)} actividades.")
 
 def mostrar_mis_pendientes():
