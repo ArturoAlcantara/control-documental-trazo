@@ -9068,6 +9068,319 @@ def _setf_vista_pendientes_generales():
                 )
 
 
+
+# =========================================================
+# SETF · AGENDA DE AVANCES (INDEPENDIENTE DE LOS OFICIOS)
+# =========================================================
+# Los usuarios alondra y daniel pueden registrar y actualizar actividades.
+# El resto de los integrantes SETF tienen acceso de consulta.
+# No se crea una hoja por tarea; todos los avances viven en una única pestaña.
+
+_COLUMNAS_AVANCES_SETF = [
+    "Id", "Titulo", "Descripcion", "Responsable", "Fecha objetivo",
+    "Prioridad", "Estatus", "Creado por", "Creado en",
+    "Actualizado por", "Actualizado en",
+]
+_ESTADOS_AVANCES_SETF = ("Pendiente", "En proceso", "Completado")
+_EDITOR_AVANCES_SETF = frozenset({"alondra", "daniel"})
+
+
+def _avances_setf_exigir_lectura():
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("La agenda de avances es exclusiva de SETF.")
+
+
+def _avances_setf_puede_editar():
+    return (bool(st.session_state.get("autenticado"))
+            and _area_activa_validada() == "setf"
+            and identificador_sesion() in _EDITOR_AVANCES_SETF)
+
+
+def _avances_setf_exigir_edicion():
+    _avances_setf_exigir_lectura()
+    if not _avances_setf_puede_editar():
+        raise PermissionError("Solo la Tte. Alondra y el Ing. Daniel pueden administrar avances.")
+
+
+@st.cache_resource(show_spinner=False)
+def _avances_setf_hoja():
+    """Hoja nueva en el libro SETF; jamás modifica OFICIOS ni BORRADORES."""
+    libro = conectar_google_sheets_por_area("setf").spreadsheet
+    try:
+        hoja = libro.worksheet("AVANCES_SETF_APP")
+    except gspread.WorksheetNotFound:
+        hoja = libro.add_worksheet(title="AVANCES_SETF_APP", rows=1000,
+                                   cols=len(_COLUMNAS_AVANCES_SETF))
+        hoja.append_row(_COLUMNAS_AVANCES_SETF, value_input_option="RAW")
+    encabezados = hoja.row_values(1)
+    if encabezados != _COLUMNAS_AVANCES_SETF:
+        raise ValueError(
+            "AVANCES_SETF_APP tiene columnas diferentes; no se alteraron sus datos. "
+            "Revisa los encabezados de la pestaña antes de usarla."
+        )
+    return hoja
+
+
+@st.cache_data(ttl=25, max_entries=2, show_spinner=False)
+def _avances_setf_leer_registros():
+    return _avances_setf_hoja().get_all_records()
+
+
+def _avances_setf_usuario():
+    return str(st.session_state.get("usuario_actual") or identificador_sesion()).strip()
+
+
+def _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo, prioridad):
+    """Captura ligera: una sola escritura en AVANCES_SETF_APP."""
+    import uuid
+    _avances_setf_exigir_edicion()
+    titulo = str(titulo).strip()
+    if len(titulo) < 3 or len(titulo) > 180:
+        raise ValueError("El título debe tener entre 3 y 180 caracteres.")
+    descripcion = str(descripcion or "").strip()[:1000]
+    responsable = str(responsable or "").strip()[:120]
+    if not responsable:
+        raise ValueError("Indica quién dará seguimiento a la actividad.")
+    if prioridad not in ("Normal", "Alta", "Urgente"):
+        raise ValueError("Selecciona una prioridad válida.")
+    if fecha_objetivo is None:
+        raise ValueError("Selecciona una fecha objetivo.")
+    fecha = _reuniones_ahora().isoformat(timespec="seconds")
+    fila = [
+        uuid.uuid4().hex, titulo, descripcion, responsable,
+        fecha_objetivo.isoformat(), prioridad, "Pendiente",
+        _avances_setf_usuario(), fecha, _avances_setf_usuario(), fecha,
+    ]
+    _avances_setf_hoja().append_row(fila, value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+    return fila[0]
+
+
+def _avances_setf_actualizar_estado(identificador, estado):
+    """Guarda estatus + auditoría mínima. No sobrescribe otras columnas."""
+    _avances_setf_exigir_edicion()
+    import re as _re
+    if not _re.fullmatch(r"[0-9a-f]{32}", str(identificador or "")):
+        raise ValueError("La actividad no tiene un identificador válido.")
+    if estado not in _ESTADOS_AVANCES_SETF:
+        raise ValueError("Estatus no válido.")
+    hoja = _avances_setf_hoja()
+    ids = hoja.col_values(1)  # lectura fresca: otro integrante pudo modificar la lista.
+    coincidencias = [i + 1 for i, valor in enumerate(ids) if valor == identificador]
+    if len(coincidencias) != 1:
+        raise ValueError("El avance ya no existe o tiene un ID duplicado. Actualiza la agenda.")
+    fila = coincidencias[0]
+    actual = hoja.cell(fila, 7).value
+    if actual == estado:
+        return
+    fecha = _reuniones_ahora().isoformat(timespec="seconds")
+    hoja.batch_update([
+        {"range": f"G{fila}", "values": [[estado]]},
+        {"range": f"J{fila}:K{fila}", "values": [[_avances_setf_usuario(), fecha]]},
+    ], value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+
+
+def _setf_vista_avances():
+    """Agenda y pastel de avances, sin añadir consultas a Drive ni dependencias."""
+    _avances_setf_exigir_lectura()
+    st.markdown("""<style>
+      .setf-avances-hero {border-radius:16px;border-left:5px solid #c69b57;
+        background:linear-gradient(105deg,#092a42,#14526a);color:#fff;
+        padding:22px 26px;margin:12px 0 18px;}
+      .setf-avances-hero .kicker {color:#e5ba77;font-size:11px;font-weight:800;letter-spacing:2px;}
+      .setf-avances-hero h2 {color:#fff!important;margin:7px 0!important;font-size:28px!important;}
+      .setf-avances-hero p {margin:0;color:#e8f0f6;font-size:13px;}
+      .setf-avances-kpi {background:#fff;border:1px solid #dce5ec;border-radius:13px;
+        padding:14px 18px;min-height:95px;box-shadow:0 4px 14px rgba(20,50,70,.06);}
+      .setf-avances-kpi .value {font-size:29px;font-weight:820;color:#133a54;line-height:1.2;}
+      .setf-avances-kpi .label {font-size:12px;color:#5e7383;font-weight:700;}
+      .setf-avances-section {font-size:18px;font-weight:790;color:#19364e;
+        border-left:3px solid #c69b57;padding-left:12px;margin:15px 0 10px;}
+      [class*="st-key-setf_avances_tarea_"] {background:#fff!important;border:1px solid #dbe5eb!important;
+        border-radius:12px!important;padding:12px 15px!important;margin:5px 0!important;}
+      .setf-avances-tarea-title {font-size:15px;font-weight:750;color:#173c55;line-height:1.3;}
+      .setf-avances-tarea-meta {font-size:12px;color:#657c8d;margin-top:6px;}
+      .setf-avances-tarea-desc {font-size:12px;color:#475b68;margin-top:5px;}
+      .setf-avances-tag {display:inline-block;font-size:10px;font-weight:800;border-radius:99px;
+        padding:4px 9px;margin-top:7px;background:#f2e7d4;color:#815a24;}
+      .setf-avances-tag.hecho {background:#e2f2e7;color:#256342;}
+      .setf-avances-tag.proceso {background:#e1eaf4;color:#2c5c81;}
+    </style>""", unsafe_allow_html=True)
+    st.markdown("""<div class="setf-avances-hero"><div class="kicker">SETF · AGENDA DE TRABAJO</div>
+        <h2>Avances de la mesa</h2><p>Actividades, compromisos y tareas generales, independientes de los oficios.</p>
+        </div>""", unsafe_allow_html=True)
+    try:
+        tareas = _avances_setf_leer_registros()
+    except Exception as error:
+        st.error("No se pudo consultar la agenda de avances: " + str(error))
+        st.info("La agenda se almacena en la pestaña AVANCES_SETF_APP del libro principal SETF.")
+        return
+    tareas = [t for t in tareas if str(t.get("Id") or "").strip()]
+    editor = _avances_setf_puede_editar()
+    cuenta = {estado: sum(1 for t in tareas if str(t.get("Estatus") or "Pendiente") == estado)
+              for estado in _ESTADOS_AVANCES_SETF}
+    total = len(tareas)
+    porcentaje = round(100 * cuenta["Completado"] / total) if total else 0
+    indicadores = [
+        ("Total de actividades", total),
+        ("Pendientes", cuenta["Pendiente"]),
+        ("En proceso", cuenta["En proceso"]),
+        ("Completadas", cuenta["Completado"]),
+    ]
+    for columna, (rotulo, valor) in zip(st.columns(4, gap="small"), indicadores):
+        with columna:
+            st.markdown('<div class="setf-avances-kpi"><div class="value">'
+                        + str(valor).zfill(2) + '</div><div class="label">'
+                        + html.escape(rotulo) + '</div></div>', unsafe_allow_html=True)
+
+    vista = st.radio("Vista de avances", ("Agenda", "Estatus"), horizontal=True,
+                     key="setf_avances_subvista")
+    if vista == "Estatus":
+        st.markdown('<div class="setf-avances-section">Estatus general de las actividades</div>',
+                    unsafe_allow_html=True)
+        grafica_col, resumen_col = st.columns([1.45, 1], gap="large", vertical_alignment="top")
+        with grafica_col:
+            if total == 0:
+                st.info("Todavía no hay actividades para representar en la gráfica.")
+            else:
+                datos_grafica = [{"estado": e, "cantidad": cuenta[e]}
+                                 for e in _ESTADOS_AVANCES_SETF if cuenta[e] > 0]
+                st.vega_lite_chart({
+                    "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+                    "data": {"values": datos_grafica},
+                    "mark": {"type": "arc", "innerRadius": 54, "stroke": "#ffffff", "strokeWidth": 3},
+                    "encoding": {
+                        "theta": {"field": "cantidad", "type": "quantitative", "stack": True},
+                        "color": {"field": "estado", "type": "nominal",
+                                  "scale": {"domain": list(_ESTADOS_AVANCES_SETF),
+                                            "range": ["#C39852", "#367CA6", "#3D8A66"]},
+                                  "legend": {"orient": "bottom", "title": None}},
+                        "tooltip": [{"field": "estado", "type": "nominal", "title": "Estado"},
+                                    {"field": "cantidad", "type": "quantitative", "title": "Actividades"}],
+                    },
+                    "height": 320,
+                    "view": {"stroke": None},
+                }, use_container_width=True)
+        with resumen_col:
+            st.metric("Avance completado", f"{porcentaje}%")
+            st.progress(cuenta["Completado"] / total if total else 0,
+                        text="Actividades terminadas")
+            st.caption("El porcentaje representa las actividades marcadas como completadas.")
+            for estado in _ESTADOS_AVANCES_SETF:
+                st.write(f"**{estado}:** {cuenta[estado]}")
+        st.caption("La gráfica se calcula con las actividades de AVANCES_SETF_APP. No modifica oficios.")
+        return
+
+    if editor:
+        with st.expander("＋ Registrar nueva actividad", expanded=False):
+            with st.form("setf_avances_form_nueva", clear_on_submit=True):
+                titulo = st.text_input("Actividad o pendiente *", max_chars=180,
+                                       placeholder="Ej. Revisar avances del proyecto...")
+                descripcion = st.text_area("Descripción / acuerdos (opcional)", max_chars=1000,
+                                           height=85)
+                c_resp, c_fecha, c_prio = st.columns([1.5, 1, 1], gap="small")
+                with c_resp:
+                    responsable = st.text_input("Encargado de dar seguimiento *", max_chars=120,
+                                                placeholder="Nombre del responsable")
+                with c_fecha:
+                    from datetime import timedelta
+                    fecha_objetivo = st.date_input(
+                        "Fecha compromiso", value=(_reuniones_ahora() + timedelta(days=7)).date(),
+                        format="DD/MM/YYYY")
+                with c_prio:
+                    prioridad = st.selectbox("Prioridad", ("Normal", "Alta", "Urgente"))
+                nuevo = st.form_submit_button("Guardar pendiente", type="primary",
+                                               use_container_width=True)
+            if nuevo:
+                try:
+                    _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo, prioridad)
+                    st.session_state["setf_avances_mensaje"] = "Actividad registrada correctamente."
+                    st.rerun()
+                except Exception as error:
+                    st.error("No se pudo registrar la actividad: " + str(error))
+    else:
+        st.caption("La Tte. Alondra y el Ing. Daniel registran y actualizan las actividades. "
+                   "Todos los integrantes SETF pueden consultar los avances.")
+    mensaje = st.session_state.pop("setf_avances_mensaje", None)
+    if mensaje:
+        st.success(mensaje)
+    st.markdown('<div class="setf-avances-section">Checklist de pendientes</div>',
+                unsafe_allow_html=True)
+    busqueda_col, estatus_col = st.columns([2, 1], gap="small")
+    with busqueda_col:
+        filtro_texto = st.text_input("Buscar actividad", placeholder="Actividad, descripción o encargado...",
+                                     key="setf_avances_buscar")
+    with estatus_col:
+        filtro_est = st.selectbox("Mostrar", ["Todas", *_ESTADOS_AVANCES_SETF],
+                                  key="setf_avances_filtro_estado")
+    filtradas = []
+    termino = normalizar_texto(filtro_texto.strip())
+    for tarea in tareas:
+        est = str(tarea.get("Estatus") or "Pendiente")
+        if filtro_est != "Todas" and est != filtro_est:
+            continue
+        texto = " ".join(str(tarea.get(c) or "") for c in ("Titulo", "Descripcion", "Responsable"))
+        if termino and termino not in normalizar_texto(texto):
+            continue
+        filtradas.append(tarea)
+    # Activas primero, fecha compromiso ascendente; completadas después.
+    filtradas.sort(key=lambda t: (str(t.get("Estatus")) == "Completado",
+                                 str(t.get("Fecha objetivo") or "9999-12-31"),
+                                 str(t.get("Creado en") or "")))
+    if not filtradas:
+        st.info("No hay actividades que coincidan con los filtros.")
+        return
+    por_pagina = 10
+    paginas = max(1, (len(filtradas) + por_pagina - 1) // por_pagina)
+    pagina = st.selectbox("Página de actividades", options=list(range(1, paginas + 1)),
+                          format_func=lambda p: f"Página {p} de {paginas}",
+                          key="setf_avances_pagina") if paginas > 1 else 1
+    for tarea in filtradas[(pagina - 1) * por_pagina:pagina * por_pagina]:
+        ident = str(tarea.get("Id") or "")
+        estado = str(tarea.get("Estatus") or "Pendiente")
+        hecho = estado == "Completado"
+        titulo = html.escape(str(tarea.get("Titulo") or "Sin título"))
+        responsable = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
+        descripcion = html.escape(str(tarea.get("Descripcion") or ""))
+        vencimiento = str(tarea.get("Fecha objetivo") or "")
+        prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
+        etiqueta = "hecho" if hecho else ("proceso" if estado == "En proceso" else "")
+        with st.container(key=f"setf_avances_tarea_{ident}"):
+            contenido, acciones = st.columns([3.6, 1.15], gap="medium", vertical_alignment="center")
+            with contenido:
+                st.markdown(f'<div class="setf-avances-tarea-title">'
+                            f'{"☑" if hecho else "☐"} &nbsp; {titulo}</div>'
+                            f'<div class="setf-avances-tarea-meta">Responsable: {responsable}'
+                            f' · Compromiso: {html.escape(vencimiento)} · {prioridad}</div>'
+                            + (f'<div class="setf-avances-tarea-desc">{descripcion}</div>' if descripcion else "")
+                            + f'<span class="setf-avances-tag {etiqueta}">{html.escape(estado)}</span>',
+                            unsafe_allow_html=True)
+            with acciones:
+                if editor:
+                    if estado == "Completado":
+                        acciones_tarea = [("↺ Reabrir", "Pendiente", "reabrir")]
+                    elif estado == "En proceso":
+                        acciones_tarea = [("✓ Completar", "Completado", "completar")]
+                    else:
+                        acciones_tarea = [("✓ Completar", "Completado", "completar"),
+                                         ("En proceso", "En proceso", "iniciar")]
+                    for rotulo, proximo, sufijo in acciones_tarea:
+                        if st.button(rotulo, key=f"setf_avances_{sufijo}_{ident}",
+                                     use_container_width=True):
+                            try:
+                                _avances_setf_actualizar_estado(ident, proximo)
+                                st.session_state["setf_avances_mensaje"] = "Avance actualizado."
+                                st.rerun()
+                            except Exception as error:
+                                st.error("No se pudo actualizar: " + str(error))
+                else:
+                    st.caption("Solo lectura")
+    st.caption(f"Mostrando {min(por_pagina, len(filtradas) - (pagina - 1) * por_pagina)} "
+               f"de {len(filtradas)} actividades. Los cambios se guardan en Google Sheets.")
+
+
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
     import html
@@ -9237,7 +9550,7 @@ def mostrar_mis_pendientes():
         </style>""", unsafe_allow_html=True)
         # Selector interactivo nativo de Streamlit. El estado se conserva entre reruns.
         vista_actual = st.session_state.get("setf_pend_vista", "Mis pendientes")
-        if vista_actual not in ("Mis pendientes", "Pendientes de la mesa"):
+        if vista_actual not in ("Mis pendientes", "Pendientes de la mesa", "Avances"):
             vista_actual = "Mis pendientes"
             st.session_state["setf_pend_vista"] = vista_actual
         st.markdown("""<style>
@@ -9338,6 +9651,19 @@ def mostrar_mis_pendientes():
                     if st.button("Abrir vista ›", key="setf_pend_btn_mesa", use_container_width=True):
                         st.session_state["setf_pend_vista"] = "Pendientes de la mesa"
                         st.rerun()
+        # Acceso a la agenda general. Separado de las dos vistas documentales
+        # para conservar su diseño aprobado y evitar recargar sus formularios.
+        acceso_agenda, boton_agenda = st.columns([4.6, 1], gap="small", vertical_alignment="center")
+        with acceso_agenda:
+            st.caption("AGENDA DE TRABAJO · Actividades y compromisos de SETF, no solo oficios")
+        with boton_agenda:
+            if st.button("📊 Avances", key="setf_pend_btn_avances", use_container_width=True,
+                         type="primary" if vista_actual == "Avances" else "secondary"):
+                st.session_state["setf_pend_vista"] = "Avances"
+                st.rerun()
+        if vista_actual == "Avances":
+            _setf_vista_avances()
+            return
         if vista_actual == "Pendientes de la mesa":
             _setf_vista_pendientes_generales()
             return
