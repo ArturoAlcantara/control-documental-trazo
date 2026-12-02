@@ -6905,6 +6905,123 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
       .tte-meta-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
       .tte-version-table {min-width:520px;}
     }
+
+    /* V14.7 - Lenguaje visual único para la pantalla de autorización SETF.
+       Acotado a una ficha de revisión; no altera las vistas de otros módulos. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] {
+      --tte-v147-azul:#0b2d48; --tte-v147-azul2:#104767;
+      --tte-v147-oro:#c39a53; --tte-v147-borde:#d7e2ea;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {
+      display:flex;align-items:stretch;gap:10px;flex-wrap:nowrap;
+      margin:1px 0 20px;min-width:0;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item {
+      display:flex;align-items:center;gap:11px;flex:1 1 0;min-width:0;
+      border:1px solid #d6e1e9;background:#f6f9fb;border-radius:11px;
+      padding:10px 15px;min-height:62px;box-sizing:border-box;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item.second {
+      border-color:#ddc598;background:#fffaf1;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-num {
+      display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;
+      border-radius:10px;background:#113a58;color:#fff;
+      font-size:13px;font-weight:850;font-variant-numeric:tabular-nums;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item.second .tte-two-step-num {
+      background:#b58639;color:#fff;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy {min-width:0;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy strong {
+      display:block;color:#18384f;font-size:13px;font-weight:820;line-height:1.25;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy small {
+      display:block;color:#60778a;font-size:11px;margin-top:3px;line-height:1.3;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-arrow {
+      display:grid;place-items:center;flex:0 0 24px;color:#ad8545;
+      font-size:23px;font-weight:850;
+    }
+    /* Encabezados de los dos pasos: misma altura, misma tipografía y mismo azul.
+       El oro identifica la etapa, no cambia el color de toda la tarjeta. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar.tte-process-title,
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar.tte-process-title.dictamen-bar {
+      display:flex!important;align-items:center!important;gap:11px!important;
+      background:linear-gradient(110deg,#0b2d48,#104767)!important;
+      border-left:4px solid #c39a53!important;
+      color:#fff!important;border-radius:10px!important;
+      margin:0 0 11px!important;padding:10px 12px!important;min-height:52px!important;
+      box-sizing:border-box!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-title .tte-process-index {
+      display:grid!important;place-items:center!important;
+      flex:0 0 34px!important;width:34px!important;height:34px!important;
+      border-radius:10px!important;background:#e8c57b!important;
+      color:#173a53!important;font-size:13px!important;font-weight:900!important;
+      line-height:1!important;letter-spacing:0!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label {min-width:0;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label small {
+      display:block;font-size:9px;color:#eed5a5;letter-spacing:1px;font-weight:850;
+      margin-bottom:1px;line-height:1.1;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label strong {
+      display:block;color:#fff!important;font-size:14px;line-height:1.2;font-weight:820;
+    }
+    /* Igualamos marcos y espacios internos; las tarjetas conservan su altura natural. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_consulta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_historial_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_relacionados_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_meta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      background:#fff!important;border:1px solid var(--tte-v147-borde)!important;
+      padding:14px!important;border-radius:13px!important;
+      margin-bottom:16px!important;
+      box-shadow:0 4px 13px rgba(15,44,64,.055)!important;
+      height:auto!important;min-height:0!important;
+    }
+    /* Dictamen: borde de acento oro, pero panel claro como los demás. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      border-color:#d8c397!important;border-left:3px solid #bc934e!important;
+      background:#fffefd!important;
+    }
+    /* El indicador de versión debe combinar con azul/dorado, sin parecer una aprobación. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-document-line {
+      background:#f3f8fc!important;border:1px solid #c7d9e6!important;
+      border-left:4px solid #bd9656!important;margin-bottom:11px!important;
+      align-items:center!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-ready-chip {
+      display:inline-flex!important;align-items:center!important;justify-content:center!important;
+      color:#745325!important;background:#f9edda!important;
+      border:1px solid #ddc095!important;border-radius:8px!important;
+      padding:7px 10px!important;font-size:11px!important;font-weight:800!important;
+      white-space:nowrap!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar:not(.tte-process-title) {
+      background:linear-gradient(110deg,#0b2d48,#104767)!important;
+      border-left:3px solid #c39a53!important;min-height:43px!important;
+      padding:10px 13px!important;color:#fff!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-review-instruction {
+      border-bottom:1px solid #e8edf2;padding:0 1px 11px;margin:0 0 12px;
+      color:#5e7180;font-size:11.5px;line-height:1.45;
+    }
+    /* Los botones semánticos conservan verde y rojo; el botón final es azul. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
+      background:linear-gradient(100deg,#0b2d48,#104767)!important;
+      border-color:#0b2d48!important;
+    }
+    @media(max-width:900px) {
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {gap:6px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item {padding:9px;}
+    }
+    @media(max-width:650px) {
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {flex-direction:column;gap:7px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-arrow {transform:rotate(90deg);font-size:18px;height:12px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-ready-chip {padding:6px!important;}
+    }
     </style>""", unsafe_allow_html=True)
 
     with st.container(key=f"tte_expediente_{clave}", border=True):
@@ -6926,10 +7043,32 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
             <div class="tte-step"><span>3</span> Firma externa</div>
         </div>''', unsafe_allow_html=True)
 
+        # Dentro de la etapa institucional 2/3 hay dos acciones de trabajo.
+        # Esta guía visual no dispara consultas ni cambia el flujo documental.
+        st.markdown('''<div class="tte-two-step-flow" aria-label="Dos pasos de la revisión">
+            <div class="tte-two-step-item first">
+              <span class="tte-two-step-num">01</span>
+              <div class="tte-two-step-copy"><strong>Consultar documentos</strong>
+              <small>Verifica el PDF o el Word de la versión vigente</small></div>
+            </div>
+            <span class="tte-two-step-arrow" aria-hidden="true">→</span>
+            <div class="tte-two-step-item second">
+              <span class="tte-two-step-num">02</span>
+              <div class="tte-two-step-copy"><strong>Emitir dictamen</strong>
+              <small>Autoriza o solicita correcciones con observaciones</small></div>
+            </div>
+        </div>''', unsafe_allow_html=True)
+
         docs_col, side_col = st.columns([1.70, 1], gap="medium", vertical_alignment="top")
         with docs_col:
             with st.container(key=f"tte_consulta_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▤</span> PASO 01 · DOCUMENTOS DEL OFICIO</div>', unsafe_allow_html=True)
+                st.markdown(
+                    '<div class="tte-section-bar tte-process-title">'
+                    '<span class="tte-process-index">01</span>'
+                    '<span class="tte-process-label"><small>PASO 1 DE 2</small>'
+                    '<strong>Consultar documentos del oficio</strong></span></div>',
+                    unsafe_allow_html=True,
+                )
                 st.markdown('<div class="tte-section-intro">Consulta el Word editable o el PDF original de la misma versión.</div>', unsafe_allow_html=True)
                 with st.container(key=f"tte_doc_principal_{clave}"):
                     nombre_breve = nombre if len(nombre) <= 90 else nombre[:86] + "…"
@@ -6938,7 +7077,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                         '<span aria-hidden="true">📄</span><div style="min-width:0;flex:1">'
                         '<strong>Versión vigente · Word / PDF</strong>'
                         f'<small title="{html.escape(nombre, quote=True)}">{html.escape(nombre_breve)}</small>'
-                        '</div><span class="tte-ready-chip">✓ Para revisión</span></div>',
+                        f'</div><span class="tte-ready-chip">V{version:02d} · Vigente</span></div>',
                         unsafe_allow_html=True,
                     )
                     # Vista inmediata del PDF original, sin pedir "Preparar PDF".
@@ -6991,14 +7130,17 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                     ) + '</div>', unsafe_allow_html=True,
                 )
             with st.container(key=f"tte_dictamen_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar dictamen-bar"><span>⚖</span> PASO 02 · EMISIÓN DE DICTAMEN</div>', unsafe_allow_html=True)
                 st.markdown(
-                    '<div class="dictamen-cabecera">'
-                    '<div><div class="dictamen-kicker">PASO 02 · EMISIÓN DE DICTAMEN</div>'
-                    '<div class="dictamen-titulo">Dictamen de revisión</div>'
-                    '<div class="dictamen-descripcion">Registra la autorización o devuelve el documento con observaciones.</div>'
-                    '</div><div class="dictamen-sello" aria-hidden="true">◇</div></div>',
+                    '<div class="tte-section-bar tte-process-title dictamen-bar">'
+                    '<span class="tte-process-index">02</span>'
+                    '<span class="tte-process-label"><small>PASO 2 DE 2</small>'
+                    '<strong>Emitir dictamen de revisión</strong></span></div>',
                     unsafe_allow_html=True,
+                )
+                st.markdown(
+                    '<div class="tte-review-instruction">'
+                    'Elige una resolución. La autorización o devolución solo se registra al confirmarla.'
+                    '</div>', unsafe_allow_html=True,
                 )
                 decision_key = f"tte_decision_{clave}"
                 if st.session_state.get(decision_key) not in ("Autorizar para firma", "Solicitar correcciones"):
@@ -8926,6 +9068,465 @@ def _setf_vista_pendientes_generales():
                 )
 
 
+
+# =========================================================
+# SETF · AGENDA DE AVANCES (INDEPENDIENTE DE LOS OFICIOS)
+# =========================================================
+# Alondra y Daniel gestionan las actividades; el resto de SETF consulta.
+# Cada actividad conserva su PROPIO porcentaje, sin promedios ficticios.
+# AVANCES_SETF_APP añade la columna L sin modificar las 11 anteriores.
+
+_COLUMNAS_AVANCES_SETF_ANTERIORES = [
+    "Id", "Titulo", "Descripcion", "Responsable", "Fecha objetivo",
+    "Prioridad", "Estatus", "Creado por", "Creado en",
+    "Actualizado por", "Actualizado en",
+]
+_COLUMNAS_AVANCES_SETF = _COLUMNAS_AVANCES_SETF_ANTERIORES + ["Avance %"]
+_ESTADOS_AVANCES_SETF = ("Pendiente", "En proceso", "Completado")
+_EDITOR_AVANCES_SETF = frozenset({"alondra", "daniel"})
+
+
+def _avances_setf_exigir_lectura():
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("La agenda de avances es exclusiva de SETF.")
+
+
+def _avances_setf_puede_editar():
+    return (bool(st.session_state.get("autenticado"))
+            and _area_activa_validada() == "setf"
+            and identificador_sesion() in _EDITOR_AVANCES_SETF)
+
+
+def _avances_setf_exigir_edicion():
+    _avances_setf_exigir_lectura()
+    if not _avances_setf_puede_editar():
+        raise PermissionError("Solo la Tte. Alondra y el Ing. Daniel pueden administrar avances.")
+
+
+def _avances_setf_estado_de_porcentaje(porcentaje):
+    """Estado automático sin permitir combinaciones contradictorias."""
+    numero = int(porcentaje)
+    if numero <= 0:
+        return "Pendiente"
+    if numero >= 100:
+        return "Completado"
+    return "En proceso"
+
+
+def _avances_setf_validar_porcentaje(porcentaje):
+    """Validación de servidor (los controles de pantalla no son autorización)."""
+    if isinstance(porcentaje, bool):
+        raise ValueError("El porcentaje debe ser un número entero de 0 a 100.")
+    try:
+        numero = int(porcentaje)
+    except (ValueError, TypeError, OverflowError) as error:
+        raise ValueError("El porcentaje debe ser un número entero de 0 a 100.") from error
+    if str(porcentaje).strip() != str(numero) and not isinstance(porcentaje, int):
+        raise ValueError("Escribe un porcentaje entero entre 0 y 100.")
+    if numero < 0 or numero > 100:
+        raise ValueError("El porcentaje debe estar entre 0 y 100.")
+    return numero
+
+
+def _avances_setf_porcentaje_registrado(tarea):
+    """None indica que una tarea anterior aún no tenía % registrado.
+
+    Se evita asignar porcentajes inventados a actividades históricas
+    que antes solo tenían el estatus 'En proceso'.
+    """
+    bruto = str(tarea.get("Avance %", "") if isinstance(tarea, dict) else "").strip()
+    if bruto:
+        try:
+            numero = int(float(bruto.replace(",", ".")))
+            if 0 <= numero <= 100:
+                return numero
+        except (ValueError, OverflowError):
+            pass
+    estado = str(tarea.get("Estatus") or "Pendiente").strip()
+    if estado == "Completado":
+        return 100
+    if estado == "Pendiente":
+        return 0
+    return None
+
+
+def _avances_setf_estado_visual(tarea):
+    porcentaje = _avances_setf_porcentaje_registrado(tarea)
+    if porcentaje is None:
+        estado = str(tarea.get("Estatus") or "En proceso").strip()
+        return estado if estado in _ESTADOS_AVANCES_SETF else "En proceso"
+    return _avances_setf_estado_de_porcentaje(porcentaje)
+
+
+@st.cache_resource(show_spinner=False)
+def _avances_setf_hoja():
+    """Migración conservadora: añade solo la columna 'Avance %' en L.
+
+    No borra, reordena ni sobrescribe las tareas ya registradas.
+    """
+    libro = conectar_google_sheets_por_area("setf").spreadsheet
+    try:
+        hoja = libro.worksheet("AVANCES_SETF_APP")
+    except gspread.WorksheetNotFound:
+        hoja = libro.add_worksheet(
+            title="AVANCES_SETF_APP", rows=1000, cols=len(_COLUMNAS_AVANCES_SETF),
+        )
+        hoja.append_row(_COLUMNAS_AVANCES_SETF, value_input_option="RAW")
+
+    encabezados = hoja.row_values(1)
+    if encabezados == _COLUMNAS_AVANCES_SETF_ANTERIORES:
+        # Los antiguos datos de A:K se conservan; la nueva columna queda
+        # vacía para los registros previos, hasta que se capture su avance.
+        if hoja.col_count < len(_COLUMNAS_AVANCES_SETF):
+            hoja.add_cols(len(_COLUMNAS_AVANCES_SETF) - hoja.col_count)
+        hoja.update(range_name="L1", values=[["Avance %"]], value_input_option="RAW")
+        encabezados = hoja.row_values(1)
+    if encabezados != _COLUMNAS_AVANCES_SETF:
+        raise ValueError(
+            "AVANCES_SETF_APP tiene columnas distintas a las esperadas. "
+            "No se modificaron sus registros; revisa los encabezados A:L."
+        )
+    return hoja
+
+
+@st.cache_data(ttl=25, max_entries=2, show_spinner=False)
+def _avances_setf_leer_registros():
+    return _avances_setf_hoja().get_all_records()
+
+
+def _avances_setf_usuario():
+    return str(st.session_state.get("usuario_actual") or identificador_sesion()).strip()
+
+
+def _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo, prioridad, avance=0):
+    """Una tarea, un avance individual y una sola escritura a Sheets."""
+    import uuid
+    _avances_setf_exigir_edicion()
+    titulo = str(titulo).strip()
+    if len(titulo) < 3 or len(titulo) > 180:
+        raise ValueError("El título debe tener entre 3 y 180 caracteres.")
+    descripcion = str(descripcion or "").strip()[:1000]
+    responsable = str(responsable or "").strip()[:120]
+    if not responsable:
+        raise ValueError("Indica quién dará seguimiento a la actividad.")
+    if prioridad not in ("Normal", "Alta", "Urgente"):
+        raise ValueError("Selecciona una prioridad válida.")
+    if fecha_objetivo is None:
+        raise ValueError("Selecciona una fecha objetivo.")
+    avance = _avances_setf_validar_porcentaje(avance)
+    fecha = _reuniones_ahora().isoformat(timespec="seconds")
+    fila = [
+        uuid.uuid4().hex, titulo, descripcion, responsable,
+        fecha_objetivo.isoformat(), prioridad, _avances_setf_estado_de_porcentaje(avance),
+        _avances_setf_usuario(), fecha, _avances_setf_usuario(), fecha, avance,
+    ]
+    _avances_setf_hoja().append_row(fila, value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+    return fila[0]
+
+
+def _avances_setf_actualizar_porcentaje(identificador, avance):
+    """Actualiza únicamente estado, auditoría y % de la actividad indicada."""
+    _avances_setf_exigir_edicion()
+    import re as _re
+    if not _re.fullmatch(r"[0-9a-f]{32}", str(identificador or "")):
+        raise ValueError("La actividad no tiene un identificador válido.")
+    avance = _avances_setf_validar_porcentaje(avance)
+    hoja = _avances_setf_hoja()
+    ids = hoja.col_values(1)  # Lectura fresca para localizar la fila correcta.
+    coincidencias = [i + 1 for i, valor in enumerate(ids) if valor == identificador]
+    if len(coincidencias) != 1:
+        raise ValueError("La actividad ya no existe o tiene un ID duplicado. Actualiza la agenda.")
+    fila = coincidencias[0]
+    estado = _avances_setf_estado_de_porcentaje(avance)
+    actual = hoja.row_values(fila)
+    estado_actual = actual[6] if len(actual) > 6 else ""
+    avance_actual = actual[11] if len(actual) > 11 else ""
+    if estado_actual == estado and str(avance_actual).strip() == str(avance):
+        return
+    fecha = _reuniones_ahora().isoformat(timespec="seconds")
+    hoja.batch_update([
+        {"range": f"G{fila}", "values": [[estado]]},
+        {"range": f"J{fila}:L{fila}",
+         "values": [[_avances_setf_usuario(), fecha, avance]]},
+    ], value_input_option="RAW")
+    _avances_setf_leer_registros.clear()
+
+
+def _avances_setf_actualizar_estado(identificador, estado):
+    """Compatibilidad con llamadas antiguas; el % es el dato principal."""
+    _avances_setf_exigir_edicion()
+    if estado not in _ESTADOS_AVANCES_SETF:
+        raise ValueError("Estatus no válido.")
+    destino = {"Pendiente": 0, "En proceso": 50, "Completado": 100}[estado]
+    return _avances_setf_actualizar_porcentaje(identificador, destino)
+
+
+def _avances_setf_tarjeta_grafica(tarea):
+    """Anillo individual en HTML/CSS, sin consultas ni librerías gráficas."""
+    porcentaje = _avances_setf_porcentaje_registrado(tarea)
+    estado = _avances_setf_estado_visual(tarea)
+    tono = {"Pendiente": "#bd934e", "En proceso": "#0e5b80",
+            "Completado": "#348363"}.get(estado, "#0e5b80")
+    valor_css = porcentaje if porcentaje is not None else 0
+    valor_centro = f"{porcentaje}%" if porcentaje is not None else "—"
+    subtitulo = (f"{100 - porcentaje}% restante" if porcentaje is not None
+                 else "Porcentaje aún sin capturar")
+    clase = ("completada" if estado == "Completado" else
+             "proceso" if estado == "En proceso" else "pendiente")
+    titulo = html.escape(str(tarea.get("Titulo") or "Sin título"))
+    responsable = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
+    fecha = html.escape(str(tarea.get("Fecha objetivo") or "Sin fecha"))
+    prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
+    descripcion = html.escape(str(tarea.get("Descripcion") or ""))
+    return (
+        f'<div class="setf-avances-grafica-card {clase}">'
+        f'<div class="setf-avances-grafica-title">{titulo}</div>'
+        f'<div class="setf-avances-grafica-meta">Responsable: {responsable}</div>'
+        f'<div class="setf-avances-grafica-body">'
+        f'<div class="setf-avances-anillo" role="img" '
+        f'aria-label="Avance de {titulo}: {valor_centro}" '
+        f'style="--avance:{valor_css}%;--tono:{tono}">'
+        f'<div class="setf-avances-anillo-interior">{valor_centro}</div></div>'
+        f'<div class="setf-avances-grafica-info">'
+        f'<span class="setf-avances-estado {clase}">{html.escape(estado)}</span>'
+        f'<span>{html.escape(subtitulo)}</span>'
+        f'<span>Fecha compromiso: {fecha}</span>'
+        f'<span>Prioridad: {prioridad}</span>'
+        f'</div></div>'
+        + (f'<p class="setf-avances-grafica-desc">{descripcion}</p>' if descripcion else "")
+        + '</div>'
+    )
+
+
+def _setf_vista_avances():
+    """Agenda SETF con porcentajes por actividad y gráficas independientes."""
+    _avances_setf_exigir_lectura()
+    st.markdown("""<style>
+      /* Estilos exclusivos del módulo Avances: no cambian la barra superior. */
+      .setf-avances-hero {border-radius:15px;border-left:5px solid #c69b57;
+        background:linear-gradient(105deg,#092a42,#14526a);color:#fff;
+        padding:21px 26px;margin:9px 0 15px;}
+      .setf-avances-hero .kicker {color:#e5ba77;font-size:11px;font-weight:800;letter-spacing:1.8px;}
+      .setf-avances-hero h2 {color:#fff!important;margin:6px 0!important;font-size:27px!important;}
+      .setf-avances-hero p {margin:0;color:#e8f0f6;font-size:13px;}
+      .setf-avances-kpi {background:#fff;border:1px solid #dce5ec;border-radius:12px;
+        padding:13px 17px;min-height:88px;box-shadow:0 3px 12px rgba(20,50,70,.06);}
+      .setf-avances-kpi .value {font-size:28px;font-weight:820;color:#133a54;line-height:1.2;}
+      .setf-avances-kpi .label {font-size:12px;color:#5e7383;font-weight:700;}
+      .setf-avances-section {font-size:18px;font-weight:790;color:#19364e;
+        border-left:3px solid #c69b57;padding-left:12px;margin:16px 0 11px;}
+      [class*="st-key-setf_avances_tarea_"] {background:#fff!important;border:1px solid #dbe5eb!important;
+        border-radius:12px!important;padding:12px 15px!important;margin:7px 0!important;}
+      .setf-avances-tarea-title {font-size:15px;font-weight:750;color:#173c55;line-height:1.3;}
+      .setf-avances-tarea-meta {font-size:12px;color:#657c8d;margin-top:5px;}
+      .setf-avances-tarea-desc {font-size:12px;color:#475b68;margin-top:5px;}
+      .setf-avances-tag {display:inline-block;font-size:10px;font-weight:800;border-radius:99px;
+        padding:4px 9px;margin-top:7px;background:#f2e7d4;color:#815a24;}
+      .setf-avances-tag.hecho {background:#e2f2e7;color:#256342;}
+      .setf-avances-tag.proceso {background:#e1eaf4;color:#2c5c81;}
+      .setf-avances-grafica-card {min-height:238px;background:#fff;
+        border:1px solid #d9e4ed;border-radius:15px;padding:18px;
+        box-shadow:0 4px 15px rgba(17,45,62,.06);overflow-wrap:anywhere;}
+      .setf-avances-grafica-title {font-size:16px;font-weight:800;color:#16374d;
+        line-height:1.4;min-height:25px;}
+      .setf-avances-grafica-meta {font-size:12px;color:#6b7b87;margin:4px 0 13px;}
+      .setf-avances-grafica-body {display:flex;align-items:center;gap:18px;}
+      .setf-avances-anillo {width:120px;height:120px;flex:0 0 120px;
+        border-radius:50%;background:conic-gradient(var(--tono) 0 var(--avance),#e5ebef var(--avance) 100%);
+        display:flex;align-items:center;justify-content:center;}
+      .setf-avances-anillo-interior {width:88px;height:88px;border-radius:50%;
+        background:#fff;display:flex;justify-content:center;align-items:center;
+        font-size:22px;font-weight:850;color:#15394f;}
+      .setf-avances-grafica-info {display:flex;flex-direction:column;align-items:start;
+        gap:8px;min-width:0;font-size:12px;color:#526c7c;}
+      .setf-avances-estado {display:inline-flex;border-radius:24px;font-size:11px;
+        font-weight:800;padding:5px 9px;background:#f4ead8;color:#8f6329;}
+      .setf-avances-estado.proceso {background:#e0ecf6;color:#205c7b;}
+      .setf-avances-estado.completada {background:#e0f1e5;color:#246442;}
+      .setf-avances-grafica-desc {font-size:12px;color:#627582;line-height:1.45;
+        padding-top:11px;margin:12px 0 0;border-top:1px solid #e8edf1;}
+      @media(max-width:1000px) {.setf-avances-anillo {width:100px;height:100px;flex-basis:100px;}
+        .setf-avances-anillo-interior {width:74px;height:74px;font-size:19px;}
+        .setf-avances-grafica-body {gap:12px;}}
+      @media(max-width:650px) {.setf-avances-grafica-card {min-height:0;}
+        .setf-avances-grafica-body {flex-wrap:wrap;}}
+    </style>""", unsafe_allow_html=True)
+
+    # Regresar a la sección documental desde la que se abrió Avances.
+    origen = st.session_state.get("setf_avances_origen", "Mis pendientes")
+    if origen not in ("Mis pendientes", "Pendientes de la mesa"):
+        origen = "Mis pendientes"
+    if st.button("← Regresar a Pendientes", key="setf_avances_regresar"):
+        st.session_state["setf_pend_vista"] = origen
+        st.rerun()
+    st.markdown("""<div class="setf-avances-hero"><div class="kicker">SETF · AGENDA DE TRABAJO</div>
+        <h2>Avances de la mesa</h2>
+        <p>Seguimiento de actividades y compromisos, con porcentaje individual por tarea.</p>
+        </div>""", unsafe_allow_html=True)
+    try:
+        tareas = _avances_setf_leer_registros()
+    except Exception as error:
+        st.error("No se pudo consultar la agenda de avances: " + str(error))
+        st.info("La agenda se almacena en la pestaña AVANCES_SETF_APP del libro principal SETF.")
+        return
+    tareas = [t for t in tareas if str(t.get("Id") or "").strip()]
+    editor = _avances_setf_puede_editar()
+    cuenta = {estado: sum(1 for t in tareas if _avances_setf_estado_visual(t) == estado)
+              for estado in _ESTADOS_AVANCES_SETF}
+    indicadores = [
+        ("Total de actividades", len(tareas)),
+        ("Pendientes", cuenta["Pendiente"]),
+        ("En proceso", cuenta["En proceso"]),
+        ("Completadas", cuenta["Completado"]),
+    ]
+    for columna, (rotulo, valor) in zip(st.columns(4, gap="small"), indicadores):
+        with columna:
+            st.markdown('<div class="setf-avances-kpi"><div class="value">'
+                        + str(valor).zfill(2) + '</div><div class="label">'
+                        + html.escape(rotulo) + '</div></div>', unsafe_allow_html=True)
+
+    vista = st.radio("Vista de avances", ("Agenda", "Estatus"), horizontal=True,
+                     key="setf_avances_subvista")
+
+    if vista == "Agenda" and editor:
+        with st.expander("＋ Registrar nueva actividad", expanded=True):
+            with st.form("setf_avances_form_nueva", clear_on_submit=True):
+                titulo = st.text_input("Actividad o pendiente *", max_chars=180,
+                                       placeholder="Ej. Revisar avances del proyecto...")
+                descripcion = st.text_area("Descripción / acuerdos (opcional)", max_chars=1000,
+                                           height=85)
+                c_resp, c_fecha, c_prio, c_avance = st.columns([1.5, 1, 1, 0.8], gap="small")
+                with c_resp:
+                    responsable = st.text_input("Encargado *", max_chars=120,
+                                                placeholder="Responsable del seguimiento")
+                with c_fecha:
+                    from datetime import timedelta
+                    fecha_objetivo = st.date_input(
+                        "Fecha compromiso", value=(_reuniones_ahora() + timedelta(days=7)).date(),
+                        format="DD/MM/YYYY")
+                with c_prio:
+                    prioridad = st.selectbox("Prioridad", ("Normal", "Alta", "Urgente"))
+                with c_avance:
+                    avance_nuevo = st.number_input("Avance (%)", min_value=0, max_value=100,
+                                                   value=0, step=1)
+                st.caption("El estado se asigna automáticamente: 0 % Pendiente · "
+                           "1–99 % En proceso · 100 % Completado.")
+                nuevo = st.form_submit_button("Guardar actividad", type="primary",
+                                               use_container_width=True)
+            if nuevo:
+                try:
+                    _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo,
+                                       prioridad, avance_nuevo)
+                    st.session_state["setf_avances_mensaje"] = "Actividad registrada con su avance individual."
+                    st.rerun()
+                except Exception as error:
+                    st.error("No se pudo registrar la actividad: " + str(error))
+    elif vista == "Agenda" and not editor:
+        st.caption("La Tte. Alondra y el Ing. Daniel registran y actualizan las actividades. "
+                   "Los demás integrantes de SETF tienen acceso de consulta.")
+
+    mensaje = st.session_state.pop("setf_avances_mensaje", None)
+    if mensaje:
+        st.success(mensaje)
+
+    st.markdown('<div class="setf-avances-section">'
+                + ("Gráficas individuales de avance" if vista == "Estatus" else "Checklist de actividades")
+                + '</div>', unsafe_allow_html=True)
+
+    busqueda_col, estatus_col = st.columns([2, 1], gap="small")
+    with busqueda_col:
+        filtro_texto = st.text_input("Buscar actividad", placeholder="Actividad, descripción o encargado...",
+                                     key="setf_avances_buscar")
+    with estatus_col:
+        filtro_est = st.selectbox("Mostrar", ["Todas", *_ESTADOS_AVANCES_SETF],
+                                  key="setf_avances_filtro_estado")
+    filtradas = []
+    termino = normalizar_texto(filtro_texto.strip())
+    for tarea in tareas:
+        est = _avances_setf_estado_visual(tarea)
+        if filtro_est != "Todas" and est != filtro_est:
+            continue
+        texto = " ".join(str(tarea.get(c) or "") for c in ("Titulo", "Descripcion", "Responsable"))
+        if termino and termino not in normalizar_texto(texto):
+            continue
+        filtradas.append(tarea)
+    filtradas.sort(key=lambda t: (_avances_setf_estado_visual(t) == "Completado",
+                                 str(t.get("Fecha objetivo") or "9999-12-31"),
+                                 str(t.get("Creado en") or "")))
+    if not filtradas:
+        st.info("No hay actividades que coincidan con los filtros.")
+        return
+
+    por_pagina = 9 if vista == "Estatus" else 10
+    paginas = max(1, (len(filtradas) + por_pagina - 1) // por_pagina)
+    pagina = st.selectbox("Página de actividades", options=list(range(1, paginas + 1)),
+                          format_func=lambda p: f"Página {p} de {paginas}",
+                          key="setf_avances_pagina") if paginas > 1 else 1
+    visibles = filtradas[(pagina - 1) * por_pagina:pagina * por_pagina]
+
+    if vista == "Estatus":
+        st.caption("Cada gráfica muestra exclusivamente el porcentaje de su actividad. "
+                   "No se promedian tareas distintas.")
+        for inicio in range(0, len(visibles), 3):
+            fila = st.columns(3, gap="medium")
+            for columna, tarea in zip(fila, visibles[inicio:inicio + 3]):
+                with columna:
+                    st.markdown(_avances_setf_tarjeta_grafica(tarea), unsafe_allow_html=True)
+        st.caption(f"Mostrando {len(visibles)} de {len(filtradas)} actividades. "
+                   "Los porcentajes se leen de AVANCES_SETF_APP.")
+        return
+
+    for tarea in visibles:
+        ident = str(tarea.get("Id") or "")
+        estado = _avances_setf_estado_visual(tarea)
+        porcentaje = _avances_setf_porcentaje_registrado(tarea)
+        hecho = estado == "Completado"
+        titulo = html.escape(str(tarea.get("Titulo") or "Sin título"))
+        responsable = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
+        descripcion = html.escape(str(tarea.get("Descripcion") or ""))
+        vencimiento = str(tarea.get("Fecha objetivo") or "")
+        prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
+        etiqueta = "hecho" if hecho else ("proceso" if estado == "En proceso" else "")
+        with st.container(key=f"setf_avances_tarea_{ident}"):
+            contenido, acciones = st.columns([3.0, 1.3], gap="medium", vertical_alignment="center")
+            with contenido:
+                st.markdown(f'<div class="setf-avances-tarea-title">'
+                            f'{"☑" if hecho else "☐"} &nbsp; {titulo}</div>'
+                            f'<div class="setf-avances-tarea-meta">Responsable: {responsable}'
+                            f' · Compromiso: {html.escape(vencimiento)} · {prioridad}</div>'
+                            + (f'<div class="setf-avances-tarea-desc">{descripcion}</div>' if descripcion else "")
+                            + f'<span class="setf-avances-tag {etiqueta}">{html.escape(estado)}</span>',
+                            unsafe_allow_html=True)
+            with acciones:
+                if porcentaje is None:
+                    st.caption("Avance: sin porcentaje registrado")
+                else:
+                    st.progress(porcentaje / 100, text=f"Avance: {porcentaje}%")
+                if editor:
+                    with st.expander("Actualizar %", expanded=False):
+                        with st.form(f"setf_avances_editar_form_{ident}"):
+                            nuevo_avance = st.number_input(
+                                "Avance de la actividad (%)", min_value=0, max_value=100,
+                                value=porcentaje if porcentaje is not None else 0,
+                                step=1, key=f"setf_avances_editar_valor_{ident}",
+                            )
+                            guardar = st.form_submit_button(
+                                "Guardar porcentaje", use_container_width=True,
+                            )
+                        if guardar:
+                            try:
+                                _avances_setf_actualizar_porcentaje(ident, nuevo_avance)
+                                st.session_state["setf_avances_mensaje"] = "Porcentaje actualizado."
+                                st.rerun()
+                            except Exception as error:
+                                st.error("No se pudo actualizar el avance: " + str(error))
+                else:
+                    st.caption("Solo lectura")
+    st.caption(f"Mostrando {len(visibles)} de {len(filtradas)} actividades. "
+               "Cada porcentaje se guarda en Google Sheets.")
+
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
     import html
@@ -9095,9 +9696,12 @@ def mostrar_mis_pendientes():
         </style>""", unsafe_allow_html=True)
         # Selector interactivo nativo de Streamlit. El estado se conserva entre reruns.
         vista_actual = st.session_state.get("setf_pend_vista", "Mis pendientes")
-        if vista_actual not in ("Mis pendientes", "Pendientes de la mesa"):
+        if vista_actual not in ("Mis pendientes", "Pendientes de la mesa", "Avances"):
             vista_actual = "Mis pendientes"
             st.session_state["setf_pend_vista"] = vista_actual
+        if vista_actual == "Avances":
+            _setf_vista_avances()
+            return
         st.markdown("""<style>
         /* V13.4: tarjetas selectoras SETF, con las acciones integradas. */
         .stMainBlockContainer:has(.setf-pend-switch-title) .setf-pend-switch-title {
@@ -9196,6 +9800,21 @@ def mostrar_mis_pendientes():
                     if st.button("Abrir vista ›", key="setf_pend_btn_mesa", use_container_width=True):
                         st.session_state["setf_pend_vista"] = "Pendientes de la mesa"
                         st.rerun()
+        # Acceso a la agenda general. Separado de las dos vistas documentales
+        # para conservar su diseño aprobado y evitar recargar sus formularios.
+        acceso_agenda, boton_agenda = st.columns([4.6, 1], gap="small", vertical_alignment="center")
+        with acceso_agenda:
+            st.caption("AGENDA DE TRABAJO · Actividades y compromisos de SETF, no solo oficios")
+        with boton_agenda:
+            if st.button("📊 Avances", key="setf_pend_btn_avances", use_container_width=True,
+                         type="primary" if vista_actual == "Avances" else "secondary"):
+                if vista_actual in ("Mis pendientes", "Pendientes de la mesa"):
+                    st.session_state["setf_avances_origen"] = vista_actual
+                st.session_state["setf_pend_vista"] = "Avances"
+                st.rerun()
+        if vista_actual == "Avances":
+            _setf_vista_avances()
+            return
         if vista_actual == "Pendientes de la mesa":
             _setf_vista_pendientes_generales()
             return
