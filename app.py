@@ -6905,6 +6905,123 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
       .tte-meta-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
       .tte-version-table {min-width:520px;}
     }
+
+    /* V14.7 - Lenguaje visual único para la pantalla de autorización SETF.
+       Acotado a una ficha de revisión; no altera las vistas de otros módulos. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] {
+      --tte-v147-azul:#0b2d48; --tte-v147-azul2:#104767;
+      --tte-v147-oro:#c39a53; --tte-v147-borde:#d7e2ea;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {
+      display:flex;align-items:stretch;gap:10px;flex-wrap:nowrap;
+      margin:1px 0 20px;min-width:0;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item {
+      display:flex;align-items:center;gap:11px;flex:1 1 0;min-width:0;
+      border:1px solid #d6e1e9;background:#f6f9fb;border-radius:11px;
+      padding:10px 15px;min-height:62px;box-sizing:border-box;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item.second {
+      border-color:#ddc598;background:#fffaf1;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-num {
+      display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;
+      border-radius:10px;background:#113a58;color:#fff;
+      font-size:13px;font-weight:850;font-variant-numeric:tabular-nums;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item.second .tte-two-step-num {
+      background:#b58639;color:#fff;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy {min-width:0;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy strong {
+      display:block;color:#18384f;font-size:13px;font-weight:820;line-height:1.25;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-copy small {
+      display:block;color:#60778a;font-size:11px;margin-top:3px;line-height:1.3;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-arrow {
+      display:grid;place-items:center;flex:0 0 24px;color:#ad8545;
+      font-size:23px;font-weight:850;
+    }
+    /* Encabezados de los dos pasos: misma altura, misma tipografía y mismo azul.
+       El oro identifica la etapa, no cambia el color de toda la tarjeta. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar.tte-process-title,
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar.tte-process-title.dictamen-bar {
+      display:flex!important;align-items:center!important;gap:11px!important;
+      background:linear-gradient(110deg,#0b2d48,#104767)!important;
+      border-left:4px solid #c39a53!important;
+      color:#fff!important;border-radius:10px!important;
+      margin:0 0 11px!important;padding:10px 12px!important;min-height:52px!important;
+      box-sizing:border-box!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-title .tte-process-index {
+      display:grid!important;place-items:center!important;
+      flex:0 0 34px!important;width:34px!important;height:34px!important;
+      border-radius:10px!important;background:#e8c57b!important;
+      color:#173a53!important;font-size:13px!important;font-weight:900!important;
+      line-height:1!important;letter-spacing:0!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label {min-width:0;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label small {
+      display:block;font-size:9px;color:#eed5a5;letter-spacing:1px;font-weight:850;
+      margin-bottom:1px;line-height:1.1;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-process-label strong {
+      display:block;color:#fff!important;font-size:14px;line-height:1.2;font-weight:820;
+    }
+    /* Igualamos marcos y espacios internos; las tarjetas conservan su altura natural. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_consulta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_historial_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_relacionados_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_meta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      background:#fff!important;border:1px solid var(--tte-v147-borde)!important;
+      padding:14px!important;border-radius:13px!important;
+      margin-bottom:16px!important;
+      box-shadow:0 4px 13px rgba(15,44,64,.055)!important;
+      height:auto!important;min-height:0!important;
+    }
+    /* Dictamen: borde de acento oro, pero panel claro como los demás. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      border-color:#d8c397!important;border-left:3px solid #bc934e!important;
+      background:#fffefd!important;
+    }
+    /* El indicador de versión debe combinar con azul/dorado, sin parecer una aprobación. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-document-line {
+      background:#f3f8fc!important;border:1px solid #c7d9e6!important;
+      border-left:4px solid #bd9656!important;margin-bottom:11px!important;
+      align-items:center!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-ready-chip {
+      display:inline-flex!important;align-items:center!important;justify-content:center!important;
+      color:#745325!important;background:#f9edda!important;
+      border:1px solid #ddc095!important;border-radius:8px!important;
+      padding:7px 10px!important;font-size:11px!important;font-weight:800!important;
+      white-space:nowrap!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-section-bar:not(.tte-process-title) {
+      background:linear-gradient(110deg,#0b2d48,#104767)!important;
+      border-left:3px solid #c39a53!important;min-height:43px!important;
+      padding:10px 13px!important;color:#fff!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-review-instruction {
+      border-bottom:1px solid #e8edf2;padding:0 1px 11px;margin:0 0 12px;
+      color:#5e7180;font-size:11.5px;line-height:1.45;
+    }
+    /* Los botones semánticos conservan verde y rojo; el botón final es azul. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
+      background:linear-gradient(100deg,#0b2d48,#104767)!important;
+      border-color:#0b2d48!important;
+    }
+    @media(max-width:900px) {
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {gap:6px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-item {padding:9px;}
+    }
+    @media(max-width:650px) {
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-flow {flex-direction:column;gap:7px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-two-step-arrow {transform:rotate(90deg);font-size:18px;height:12px;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-ready-chip {padding:6px!important;}
+    }
     </style>""", unsafe_allow_html=True)
 
     with st.container(key=f"tte_expediente_{clave}", border=True):
@@ -6926,10 +7043,32 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
             <div class="tte-step"><span>3</span> Firma externa</div>
         </div>''', unsafe_allow_html=True)
 
+        # Dentro de la etapa institucional 2/3 hay dos acciones de trabajo.
+        # Esta guía visual no dispara consultas ni cambia el flujo documental.
+        st.markdown('''<div class="tte-two-step-flow" aria-label="Dos pasos de la revisión">
+            <div class="tte-two-step-item first">
+              <span class="tte-two-step-num">01</span>
+              <div class="tte-two-step-copy"><strong>Consultar documentos</strong>
+              <small>Verifica el PDF o el Word de la versión vigente</small></div>
+            </div>
+            <span class="tte-two-step-arrow" aria-hidden="true">→</span>
+            <div class="tte-two-step-item second">
+              <span class="tte-two-step-num">02</span>
+              <div class="tte-two-step-copy"><strong>Emitir dictamen</strong>
+              <small>Autoriza o solicita correcciones con observaciones</small></div>
+            </div>
+        </div>''', unsafe_allow_html=True)
+
         docs_col, side_col = st.columns([1.70, 1], gap="medium", vertical_alignment="top")
         with docs_col:
             with st.container(key=f"tte_consulta_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▤</span> PASO 01 · DOCUMENTOS DEL OFICIO</div>', unsafe_allow_html=True)
+                st.markdown(
+                    '<div class="tte-section-bar tte-process-title">'
+                    '<span class="tte-process-index">01</span>'
+                    '<span class="tte-process-label"><small>PASO 1 DE 2</small>'
+                    '<strong>Consultar documentos del oficio</strong></span></div>',
+                    unsafe_allow_html=True,
+                )
                 st.markdown('<div class="tte-section-intro">Consulta el Word editable o el PDF original de la misma versión.</div>', unsafe_allow_html=True)
                 with st.container(key=f"tte_doc_principal_{clave}"):
                     nombre_breve = nombre if len(nombre) <= 90 else nombre[:86] + "…"
@@ -6938,7 +7077,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                         '<span aria-hidden="true">📄</span><div style="min-width:0;flex:1">'
                         '<strong>Versión vigente · Word / PDF</strong>'
                         f'<small title="{html.escape(nombre, quote=True)}">{html.escape(nombre_breve)}</small>'
-                        '</div><span class="tte-ready-chip">✓ Para revisión</span></div>',
+                        f'</div><span class="tte-ready-chip">V{version:02d} · Vigente</span></div>',
                         unsafe_allow_html=True,
                     )
                     # Vista inmediata del PDF original, sin pedir "Preparar PDF".
@@ -6991,14 +7130,17 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                     ) + '</div>', unsafe_allow_html=True,
                 )
             with st.container(key=f"tte_dictamen_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar dictamen-bar"><span>⚖</span> PASO 02 · EMISIÓN DE DICTAMEN</div>', unsafe_allow_html=True)
                 st.markdown(
-                    '<div class="dictamen-cabecera">'
-                    '<div><div class="dictamen-kicker">PASO 02 · EMISIÓN DE DICTAMEN</div>'
-                    '<div class="dictamen-titulo">Dictamen de revisión</div>'
-                    '<div class="dictamen-descripcion">Registra la autorización o devuelve el documento con observaciones.</div>'
-                    '</div><div class="dictamen-sello" aria-hidden="true">◇</div></div>',
+                    '<div class="tte-section-bar tte-process-title dictamen-bar">'
+                    '<span class="tte-process-index">02</span>'
+                    '<span class="tte-process-label"><small>PASO 2 DE 2</small>'
+                    '<strong>Emitir dictamen de revisión</strong></span></div>',
                     unsafe_allow_html=True,
+                )
+                st.markdown(
+                    '<div class="tte-review-instruction">'
+                    'Elige una resolución. La autorización o devolución solo se registra al confirmarla.'
+                    '</div>', unsafe_allow_html=True,
                 )
                 decision_key = f"tte_decision_{clave}"
                 if st.session_state.get(decision_key) not in ("Autorizar para firma", "Solicitar correcciones"):
