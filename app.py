@@ -6434,206 +6434,374 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
     drive_id = str(registro.get("Drive ID", ""))
     clave = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{folio}_{numero}")
 
-    # Estilos exclusivos del Centro de autorizaciones; sin afectar navegación.
-    # Un solo CSS ligero para todos los expedientes y sin nuevas dependencias.
-    st.markdown("""<style>
-    .stMainBlockContainer div[class*="st-key-tte_expediente_"] {
-      background:#fffdfa !important;border:1px solid #decfbb !important;
-      border-left:4px solid #ba9050 !important;border-radius:16px !important;
-      padding:18px 20px 14px !important;margin:18px 0 24px !important;
-      box-shadow:0 6px 18px rgba(30,45,55,.09) !important;
-      height:auto !important;overflow:visible !important;
+    # Estilo exclusivo de esta pantalla. Mantiene el layout superior aprobado.
+    # Se aplica después de los estilos históricos de la app para recuperar la
+    # paleta azul marino/dorado sin alterar otros módulos de Streamlit.
+    st.markdown(r"""<style>
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] {
+      --tte-navy:#082842;--tte-navy2:#0d4166;--tte-gold:#c39947;
+      --tte-paper:#ffffff;--tte-border:#d8e2eb;
+      background:#f9fbfd!important;border:1px solid #d3dfe9!important;
+      border-left:4px solid var(--tte-gold)!important;
+      border-radius:16px!important;padding:16px 18px 19px!important;
+      margin:16px 0 24px!important;color:#143248!important;
+      box-shadow:0 10px 28px rgba(20,45,68,.09)!important;
+      height:auto!important;min-height:0!important;overflow:visible!important;
     }
-    div[class*="st-key-tte_expediente_"] .tte-file-top {
-      background:linear-gradient(105deg,#0d314c,#124766) !important;
-      border-radius:12px !important;border:0 !important;
-      padding:13px 17px !important;margin:0 0 13px !important;
-      display:flex !important;align-items:center !important;flex-wrap:wrap !important;
+    /* Banner del Centro de autorizaciones: institucional claro, sin tocar la barra fija. */
+    .stMainBlockContainer:has(.pend-hero) .tte-queue-header {
+      background:linear-gradient(105deg,#fffefd 0%,#f0f6fa 100%)!important;
+      border:1px solid #d7e1e9!important;border-left:4px solid #c39947!important;
+      border-radius:12px!important;box-shadow:0 5px 15px rgba(20,46,65,.06)!important;
     }
-    div[class*="st-key-tte_expediente_"] .tte-file-label {color:#f0c881 !important;font-weight:850 !important;}
-    div[class*="st-key-tte_expediente_"] .tte-file-chip {background:#ffefd0 !important;color:#754c12 !important;border:1px solid #dfbc78 !important;}
-    div[class*="st-key-tte_expediente_"] .tte-file-title {color:#132e44 !important;font-size:25px !important;line-height:1.25 !important;}
-    div[class*="st-key-tte_expediente_"] .tte-file-meta {font-size:12px !important;color:#5a6e7b !important;}
-    div[class*="st-key-tte_expediente_"] .tte-step-badge {background:#f6f2eb;border:1px solid #e1d1b9;border-radius:8px;padding:8px 10px;}
-    div[class*="st-key-tte_expediente_"] .tte-timeline {margin:14px 0 18px !important;gap:8px !important;padding:0 !important;border:0 !important;background:transparent !important;}
-    div[class*="st-key-tte_expediente_"] .tte-step {background:#f3f0eb !important;border:1px solid #ded6cc !important;border-radius:9px;padding:10px 6px !important;min-height:42px;}
-    div[class*="st-key-tte_expediente_"] .tte-step.done {background:#e8f3e7 !important;color:#285c34 !important;border-color:#b4cdb5 !important;}
-    div[class*="st-key-tte_expediente_"] .tte-step.current {background:#fff0cc !important;color:#72500c !important;border-color:#d4a64e !important;}
-    div[class*="st-key-tte_expediente_"] .tte-step.current span {background:#a87a24 !important;}
-
-    /* Vista documental: dos columnas independientes, no paneles encimados. */
-    .stMainBlockContainer [class*="st-key-tte_consulta_panel_"] {
-      background:#fff !important;border:1px solid #e0d9ce !important;
-      border-radius:13px !important;padding:16px !important;margin:0 !important;
-      min-width:0 !important;min-height:400px !important;
-      box-shadow:0 3px 11px rgba(24,42,56,.06) !important;
+    .stMainBlockContainer:has(.pend-hero) .tte-queue-heading {
+      color:#0d2e49!important;
     }
-    .stMainBlockContainer [class*="st-key-tte_doc_principal_"] {
-      background:#fff !important;border:none !important;box-shadow:none !important;
-      padding:0 !important;margin:0 !important;min-width:0 !important;
+    .stMainBlockContainer:has(.pend-hero) .tte-queue-description {
+      color:#5e7182!important;
     }
-    .stMainBlockContainer [class*="st-key-tte_doc_relacionados_"] {
-      background:#fff !important;border:1px solid #e0d9ce !important;
-      border-radius:13px !important;padding:14px 15px !important;margin:0 0 14px !important;
-      box-shadow:0 3px 11px rgba(24,42,56,.05) !important;
+    .stMainBlockContainer:has(.pend-hero) .tte-queue-eyebrow {
+      color:#a1793a!important;
     }
-    .stMainBlockContainer [class*="st-key-tte_meta_panel_"] {
-      background:#fff !important;border:1px solid #e0d9ce !important;
-      border-radius:13px !important;padding:15px !important;margin:0 0 14px !important;
-      box-shadow:0 3px 11px rgba(24,42,56,.05) !important;
+    .stMainBlockContainer:has(.pend-hero) .tte-queue-illustration {
+      opacity:.30!important;
     }
-    .tte-data-title {font-size:15px;font-weight:830;color:#18364a;border-bottom:1px solid #e6e1d9;padding:0 0 9px;margin-bottom:8px;}
-    .tte-data-item {display:grid;grid-template-columns:102px minmax(0,1fr);gap:9px;padding:7px 0;border-bottom:1px solid #f0eeea;font-size:12px;}
-    .tte-data-item:last-child {border:0;}
-    .tte-data-key {font-weight:720;color:#5a6c7a;}
-    .tte-data-value {font-weight:670;color:#223c4e;overflow-wrap:anywhere;}
-    .tte-side-label {font-size:11px;font-weight:850;letter-spacing:.9px;color:#8d6333;margin:3px 0 9px;}
-    .stMainBlockContainer div[class*="st-key-tte_consulta_panel_"] .tte-document-line {
-      background:#edf6eb !important;border:1px solid #bdd3b7 !important;border-left:4px solid #639267 !important;
-      border-radius:9px !important;padding:13px 14px !important;margin:10px 0 12px !important;
+    /* Encabezado del expediente: todo el bloque en azul marino. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-nueva-cabecera {
+      position:relative;overflow:hidden;display:flex;align-items:center;
+      justify-content:space-between;gap:18px;flex-wrap:wrap;
+      padding:18px 22px;margin:0 0 13px;border-radius:12px;
+      background:linear-gradient(110deg,#082842 0%,#0e3d5d 80%,#0a3451 100%);
+      color:#fff!important;border:1px solid #163e59;
     }
-    .tte-module-heading {border-color:#e4e4df !important;margin-bottom:13px !important;}
-    .tte-module-icon {background:#f2e9d9 !important;color:#98702b !important;border-color:#e7d5b6 !important;}
-    .tte-module-overline {color:#947041 !important;}
-    .tte-module-copy strong, .tte-related-title strong {color:#18374d !important;}
-    .tte-related-title {border-bottom:1px solid #e5dfd4;padding-bottom:10px;margin:0 0 10px;}
-    .tte-related-title small {color:#647785 !important;}
-    div[class*="st-key-tte_doc_relacionados_"] [data-testid="stExpander"],
-    div[class*="st-key-tte_doc_principal_"] [data-testid="stExpander"] {
-      background:#fbfaf7 !important;border:1px solid #e1d8c8 !important;border-radius:9px !important;
+    .tte-nueva-cabecera::after {content:"";position:absolute;right:13%;top:-35px;
+      width:60px;height:165px;background:rgba(204,163,77,.89);transform:skew(-36deg);pointer-events:none;}
+    .tte-nueva-info {z-index:1;min-width:0;flex:1 1 360px;}
+    .tte-nueva-kicker {font-size:10px;letter-spacing:1.6px;color:#e6be71!important;
+      font-weight:850;margin-bottom:6px;}
+    .tte-nueva-nombre {color:#fff!important;font-size:clamp(20px,1.8vw,29px);font-weight:850;
+      line-height:1.22;overflow-wrap:anywhere;}
+    .tte-nueva-sub {color:#d4e4f0!important;font-size:12px;margin-top:8px;overflow-wrap:anywhere;}
+    .tte-nueva-etapa {z-index:1;min-width:148px;flex:0 0 auto;
+      background:#fff!important;border:1px solid #d9e3e9;border-radius:10px;
+      color:#1b3549!important;padding:11px 15px;text-align:center;box-shadow:0 2px 7px rgba(0,0,0,.08);}
+    .tte-nueva-etapa small {display:block;color:#667889!important;font-size:10px;
+      letter-spacing:.8px;font-weight:750;}
+    .tte-nueva-etapa strong {display:block;color:#15364d!important;font-size:13px;margin-top:3px;}
+    /* Tres pasos separados, con colores claros y sin marcos gruesos. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-timeline {
+      display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));
+      gap:9px!important;margin:0 0 17px!important;padding:0!important;
+      border:0!important;background:transparent!important;box-shadow:none!important;
     }
-    /* Dictamen dentro de barra lateral, limpio, sin márgenes negativos. */
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] {
-      position:relative !important;background:#fffdfa !important;border:1px solid #d9c6ad !important;
-      border-left:3px solid #bc8d49 !important;border-radius:13px !important;
-      padding:15px !important;margin:0 !important;min-width:0 !important;
-      box-shadow:0 3px 11px rgba(24,42,56,.06) !important;
-      overflow:visible !important;
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step {
+      display:flex!important;align-items:center!important;justify-content:center!important;
+      gap:10px!important;min-width:0!important;min-height:46px!important;
+      padding:8px 10px!important;border:1px solid #c6d2df!important;
+      border-radius:10px!important;background:#f4f6f8!important;
+      color:#637485!important;font-size:12px!important;font-weight:780!important;
+      box-shadow:none!important;
     }
-    div[class*="st-key-tte_dictamen_panel_"] .dictamen-cabecera {display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px !important;}
-    div[class*="st-key-tte_dictamen_panel_"] .dictamen-kicker {color:#987039 !important;font-size:9px !important;letter-spacing:1.1px !important;font-weight:850 !important;}
-    div[class*="st-key-tte_dictamen_panel_"] .dictamen-titulo {color:#16334a !important;font-size:19px !important;font-weight:820 !important;margin-top:3px;}
-    div[class*="st-key-tte_dictamen_panel_"] .dictamen-descripcion {color:#657483 !important;font-size:11px !important;line-height:1.45 !important;}
-    div[class*="st-key-tte_dictamen_panel_"] .dictamen-sello {border:1px solid #e5d4bb;border-radius:10px;background:#f5ead7;color:#a17b3e;display:grid;place-items:center;width:33px;height:33px;flex-shrink:0;}
-    .stMainBlockContainer div[class*="st-key-tte_dict_choice_"] button {
-      width:100% !important;min-height:100px !important;height:auto !important;
-      padding:36px 10px 26px !important;margin:0 !important;
-      display:flex !important;align-items:center !important;justify-content:center !important;
-      text-align:center !important;white-space:normal !important;position:relative !important;
-      border-radius:11px !important;border:1px solid #b7c7b2 !important;
-      box-shadow:none !important;overflow:visible !important;
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step span {
+      display:grid!important;place-items:center!important;width:25px!important;height:25px!important;
+      border-radius:50%!important;background:#d7dde3!important;color:#516171!important;
+      flex:0 0 25px!important;
     }
-    div[class*="st-key-tte_dict_choice_"] button p {font-weight:800 !important;font-size:12px !important;line-height:1.3 !important;text-align:center !important;color:#274332 !important;}
-    div[class*="st-key-tte_dict_choice_"] button::before {position:absolute;top:9px;left:calc(50% - 12px);width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:15px;}
-    div[class*="st-key-tte_dict_choice_accept_"] button {background:#edf7e9 !important;border-color:#96ba95 !important;}
-    div[class*="st-key-tte_dict_choice_accept_"] button::before {content:'✓';background:#cfe5ce;color:#236136;}
-    div[class*="st-key-tte_dict_choice_accept_selected_"] button {background:#dff0d9 !important;border:2px solid #3d8554 !important;}
-    div[class*="st-key-tte_dict_choice_return_"] button {background:#fff0ec !important;border-color:#dda59d !important;}
-    div[class*="st-key-tte_dict_choice_return_"] button::before {content:'↶';background:#f5d9d4;color:#9e4945;}
-    div[class*="st-key-tte_dict_choice_return_"] button p {color:#80433c !important;}
-    div[class*="st-key-tte_dict_choice_return_selected_"] button {background:#f9ded8 !important;border:2px solid #b95d51 !important;}
-    div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {background:transparent !important;border:0 !important;padding:8px 0 0 !important;box-shadow:none !important;}
-    div[class*="st-key-tte_dictamen_panel_"] [data-baseweb="textarea"] > div,
-    div[class*="st-key-tte_dictamen_panel_"] textarea {background:#fff !important;border-color:#d8cdbd !important;color:#1b3548 !important;}
-    .stMainBlockContainer div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
-      background:linear-gradient(115deg,#cc9e4c,#96691f) !important;
-      color:#fff !important;border:1px solid #ac7b31 !important;border-radius:9px !important;
-      font-weight:780 !important;min-height:43px !important;box-shadow:none !important;
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step.done {
+      background:#e9f5eb!important;border-color:#8fc39b!important;color:#265e3a!important;
     }
-    div[class*="st-key-tte_expediente_"] .tte-expediente-cierre {margin-top:15px !important;}
-    @media(max-width:1100px) {
-      .tte-data-item {grid-template-columns:1fr;gap:2px;}
-      div[class*="st-key-tte_dict_choice_"] button p {font-size:11px !important;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step.done span {
+      background:#267c49!important;color:#fff!important;
     }
-    @media(max-width:780px) {
-      .stMainBlockContainer div[class*="st-key-tte_expediente_"] {padding:12px !important;}
-      .stMainBlockContainer [class*="st-key-tte_consulta_panel_"] {min-height:0 !important;padding:12px !important;}
-      .tte-data-item {grid-template-columns:90px minmax(0,1fr);}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step.current {
+      background:#fff0ca!important;border-color:#c39a3b!important;color:#64460c!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-step.current span {
+      background:#a77a17!important;color:#fff!important;
+    }
+    /* Dos columnas con separaciones auténticas (no alturas fijas). */
+    .stMainBlockContainer:has(.pend-hero) [data-testid="stHorizontalBlock"]:has([class*="st-key-tte_consulta_panel_"]) {
+      gap:20px!important;align-items:flex-start!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) [data-testid="stHorizontalBlock"]:has([class*="st-key-tte_consulta_panel_"]) > [data-testid="stColumn"] {
+      min-width:0!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_consulta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_historial_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_relacionados_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_meta_panel_"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      background:#fff!important;border:1px solid #d8e2eb!important;
+      border-radius:13px!important;box-shadow:0 4px 14px rgba(20,46,65,.06)!important;
+      padding:12px!important;margin:0 0 16px!important;
+      height:auto!important;min-height:0!important;min-width:0!important;
+      overflow:visible!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_principal_"] {
+      background:transparent!important;border:0!important;padding:0!important;
+      margin:0!important;box-shadow:none!important;min-width:0!important;
+    }
+    .tte-section-bar {display:flex;align-items:center;gap:10px;
+      background:linear-gradient(105deg,#082842,#0d4166);color:#fff!important;
+      font-size:14px;font-weight:780;line-height:1.3;
+      border-radius:9px;padding:12px 14px;margin:0 0 12px;
+    }
+    .tte-section-bar span {color:#e4b65c!important;font-size:18px;line-height:1;}
+    .tte-section-bar.dictamen-bar {background:linear-gradient(110deg,#95650e,#be922a);
+      color:#fff!important;margin-bottom:12px;}
+    .tte-section-bar.dictamen-bar span {color:#fff2c5!important;}
+    .tte-section-intro {font-size:11.5px;color:#6b7e8c;margin:0 2px 11px;line-height:1.45;}
+    /* Documento vigente: fondo azul claro y acento verde solo para su estado. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-document-line {
+      display:flex;align-items:center;gap:12px;
+      background:#edf5ff!important;border:1px solid #b9d4ed!important;
+      border-left:4px solid #5193ca!important;border-radius:10px!important;
+      padding:12px 14px!important;margin:0 0 13px!important;min-width:0!important;
+      box-shadow:none!important;
+    }
+    .tte-document-line strong {color:#164b79!important;font-size:13px!important;}
+    .tte-document-line small {color:#526f86!important;font-size:11px!important;white-space:normal!important;
+      overflow-wrap:anywhere!important;}
+    .tte-ready-chip {display:inline-flex;align-items:center;gap:6px;background:#e4f4e8;
+      color:#256b3d;border-radius:99px;font-size:10px;font-weight:800;padding:6px 10px;
+      margin-left:auto;white-space:nowrap;}
+    /* Word y PDF: secciones hermanas, contraste azul y rojo. */
+    .stMainBlockContainer:has(.pend-hero) [data-testid="stHorizontalBlock"]:has([class*="st-key-revision_formatos_"][class*="_word_panel"]) {
+      gap:14px!important;align-items:stretch!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) [data-testid="stHorizontalBlock"]:has([class*="st-key-revision_formatos_"][class*="_word_panel"]) > [data-testid="stColumn"] {
+      display:flex!important;flex-direction:column!important;min-width:0!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] div[class*="st-key-revision_formatos_"][class*="_word_panel"],
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] div[class*="st-key-revision_formatos_"][class*="_pdf_panel"] {
+      background:#f1f7ff!important;border:1px solid #bfd8ef!important;
+      border-radius:11px!important;padding:16px!important;
+      margin:0!important;min-height:160px!important;height:100%!important;
+      box-shadow:none!important;box-sizing:border-box!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] div[class*="st-key-revision_formatos_"][class*="_pdf_panel"] {
+      background:#fff6f6!important;border-color:#eac7c7!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] div[class*="st-key-revision_formatos_"][class*="_word_panel"]::before,
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] div[class*="st-key-revision_formatos_"][class*="_pdf_panel"]::before {display:none!important;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"] .revision-file-name {
+      font-size:15px!important;font-weight:800!important;color:#143e65!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"][class*="_pdf_panel"] .revision-file-name {
+      color:#833c37!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"] .revision-file-symbol {
+      background:#cce0ff!important;color:#125eb1!important;border:1px solid #a8c9f0!important;
+      border-radius:9px!important;width:43px!important;height:43px!important;flex:0 0 43px!important;
+      font-weight:900!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"][class*="_pdf_panel"] .revision-file-symbol {
+      background:#f8d7d7!important;border-color:#e6b5b5!important;color:#b12b2b!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"] button {
+      border-radius:9px!important;border:1px solid #8fbbe8!important;
+      background:#fff!important;box-shadow:none!important;color:#1c5d9d!important;
+      min-height:39px!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"][class*="_pdf_panel"] button {
+      border-color:#d9b1b1!important;color:#913b36!important;
+    }
+    /* Historial separado: tabla compacta, sin forzar lecturas de Drive. */
+    .tte-version-table {width:100%;border-collapse:separate;border-spacing:0;
+      border:1px solid #dce4ed;border-radius:9px;overflow:hidden;font-size:12px;
+      background:#fff;table-layout:fixed;}
+    .tte-version-table th {background:#e9eef4;color:#29455d;text-align:left;padding:10px;
+      font-size:11px;font-weight:800;}
+    .tte-version-table td {border-top:1px solid #e8edf2;padding:10px;color:#32485a;
+      overflow-wrap:anywhere;vertical-align:middle;}
+    .tte-version-table .ver {font-weight:850;color:#1a568e;}
+    .tte-version-pill {display:inline-block;border-radius:99px;background:#e7f2e7;
+      color:#27683b;font-size:10px;padding:4px 8px;font-weight:800;}
+    .tte-version-pill.anterior {background:#e9edf1;color:#62788a;}
+    .tte-version-scroll {overflow-x:auto;margin-bottom:10px;}
+    /* Las fichas laterales son blancas, con barras del mismo tamaño que Word/Historial. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_relacionados_"] .tte-related-title {display:none!important;}
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_doc_relacionados_"] [data-testid="stExpander"] {
+      border:1px solid #cdd9e4!important;background:#f5f8fc!important;
+      border-radius:9px!important;margin-bottom:8px!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] [data-testid="stExpander"] summary p {
+      color:#264058!important;font-weight:700!important;
+    }
+    .tte-meta-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:0 12px;min-width:0;}
+    .tte-meta-field {padding:9px 11px;border-bottom:1px solid #e8edf2;min-width:0;}
+    .tte-meta-label {font-size:11px;font-weight:750;color:#6d7c8b;}
+    .tte-meta-value {font-size:12px;font-weight:760;color:#18384f;
+      margin-top:3px;overflow-wrap:anywhere;}
+    /* Dictamen: oro en encabezado, verde/rojo para decisiones. */
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] {
+      border-color:#cda652!important;box-shadow:0 4px 13px rgba(143,101,36,.09)!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] .dictamen-kicker,
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] .dictamen-titulo,
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] .dictamen-sello {
+      display:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] .dictamen-cabecera {
+      margin:0 0 12px!important;display:block!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] .dictamen-descripcion {
+      color:#617589!important;font-size:11.5px!important;line-height:1.5!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_"] button {
+      background:#eaf7ed!important;border:1px solid #74ac81!important;
+      border-radius:10px!important;padding:35px 10px 13px!important;
+      min-height:90px!important;height:auto!important;box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_"] button p {
+      color:#17472a!important;font-weight:780!important;font-size:12.5px!important;
+      -webkit-text-fill-color:#17472a!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_return_"] button {
+      background:#fff0ed!important;border-color:#de968f!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_return_"] button p {
+      color:#873932!important;-webkit-text-fill-color:#873932!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_accept_selected_"] button {
+      border:2px solid #267343!important;background:#ddf1e1!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dict_choice_return_selected_"] button {
+      border:2px solid #b4463f!important;background:#fae0db!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {
+      border:0!important;background:transparent!important;padding:0!important;
+      box-shadow:none!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] textarea {
+      background:#fff!important;color:#203d54!important;border-color:#bccbd6!important;
+      min-height:85px!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button {
+      background:linear-gradient(105deg,#0a2c47,#0d4065)!important;
+      border:1px solid #0b3454!important;color:#fff!important;
+      min-height:46px!important;border-radius:9px!important;font-size:13px!important;
+    }
+    .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_dictamen_panel_"] [data-testid="stFormSubmitButton"] button p {
+      color:#fff!important;-webkit-text-fill-color:#fff!important;
+    }
+    @media(max-width:1050px) {
+      .tte-meta-grid {grid-template-columns:1fr;}
+      .tte-nueva-etapa {min-width:130px;}
+    }
+    @media(max-width:760px) {
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] {padding:11px!important;}
+      .tte-nueva-cabecera {padding:14px!important;}
+      .tte-nueva-cabecera::after {display:none;}
+      .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"] .tte-timeline {
+        grid-template-columns:1fr;gap:6px!important;
+      }
+      .tte-meta-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+      .tte-version-table {min-width:520px;}
     }
     </style>""", unsafe_allow_html=True)
 
     with st.container(key=f"tte_expediente_{clave}", border=True):
-        # Encabezado del expediente: se conserva el diseño original, sin centrarlo.
+        # Ficha de autorización. La navegación general no se modifica.
         st.markdown(
-            '<div class="tte-file-top">'
-            '<span class="tte-file-label">EXPEDIENTE PARA AUTORIZACIÓN</span>'
-            '<span class="tte-file-chip">● Requiere su decisión</span>'
-            '</div>', unsafe_allow_html=True
+            '<div class="tte-nueva-cabecera">'
+            '<div class="tte-nueva-info">'
+            '<div class="tte-nueva-kicker">EXPEDIENTE PARA AUTORIZACIÓN</div>'
+            f'<div class="tte-nueva-nombre">{html.escape(numero)}</div>'
+            f'<div class="tte-nueva-sub">Folio: {html.escape(folio)} &nbsp;·&nbsp; '
+            f'Versión V{version:02d} &nbsp;·&nbsp; Enviado por: {html.escape(usuario)}</div>'
+            '</div><div class="tte-nueva-etapa"><small>ETAPA 2 DE 3</small>'
+            '<strong>Revisión de la Tte.</strong></div></div>',
+            unsafe_allow_html=True,
         )
-        a, b = st.columns([4, 1], vertical_alignment="center")
-        with a:
-            st.markdown(f'<div class="tte-file-title">{html.escape(numero)}</div>'
-                        f'<div class="tte-file-meta">Folio {html.escape(folio)} · '
-                        f'Versión V{version:02d} · Enviado por {html.escape(usuario)}</div>',
-                        unsafe_allow_html=True)
-        with b:
-            st.markdown('<div class="tte-step-badge">ETAPA 2 DE 3<br><strong>Revisión final</strong></div>',
-                        unsafe_allow_html=True)
-
-        st.markdown("""<div class="tte-timeline">
-            <div class="tte-step done"><span>✓</span> Borrador recibido</div>
+        st.markdown('''<div class="tte-timeline">
+            <div class="tte-step done"><span>✓</span> 1. Borrador recibido</div>
             <div class="tte-step current"><span>2</span> Revisión de la Tte.</div>
             <div class="tte-step"><span>3</span> Firma externa</div>
-        </div>""", unsafe_allow_html=True)
+        </div>''', unsafe_allow_html=True)
 
-        # Distribución del boceto: documentos a la izquierda; soporte y dictamen
-        # a la derecha. Sin consultar nuevamente Sheets ni descargar archivos.
-        docs_col, side_col = st.columns([1.86, 1.14], gap="large", vertical_alignment="top")
+        docs_col, side_col = st.columns([1.70, 1], gap="medium", vertical_alignment="top")
         with docs_col:
             with st.container(key=f"tte_consulta_panel_{clave}"):
-                st.markdown(
-                    '<div class="tte-module-heading">'
-                    '<div class="tte-module-icon" aria-hidden="true">▤</div>'
-                    '<div class="tte-module-copy">'
-                    '<span class="tte-module-overline">PASO 01 · CONSULTA</span>'
-                    '<strong>Documentos del oficio</strong>'
-                    '</div></div>',
-                    unsafe_allow_html=True,
-                )
-                with st.container(key=f"tte_doc_principal_{clave}", border=True):
-                    # Se conserva el mismo visor privado y su historial.
-                    nombre_breve = nombre if len(nombre) <= 86 else nombre[:82] + "…"
+                st.markdown('<div class="tte-section-bar"><span>▤</span> PASO 01 · DOCUMENTOS DEL OFICIO</div>', unsafe_allow_html=True)
+                st.markdown('<div class="tte-section-intro">Consulta el Word editable o el PDF original de la misma versión.</div>', unsafe_allow_html=True)
+                with st.container(key=f"tte_doc_principal_{clave}"):
+                    nombre_breve = nombre if len(nombre) <= 90 else nombre[:86] + "…"
                     st.markdown(
                         '<div class="tte-document-line notranslate" translate="no" lang="es-MX">'
-                        '<span aria-hidden="true">📄</span><div>'
+                        '<span aria-hidden="true">📄</span><div style="min-width:0;flex:1">'
                         '<strong>Versión vigente · Word / PDF</strong>'
                         f'<small title="{html.escape(nombre, quote=True)}">{html.escape(nombre_breve)}</small>'
-                        '</div></div>', unsafe_allow_html=True,
+                        '</div><span class="tte-ready-chip">✓ Para revisión</span></div>',
+                        unsafe_allow_html=True,
                     )
+                    # Reutilizamos el visor privado: descarga bajo demanda y PDF
+                    # original subido por el responsable (no conversión automática).
                     _botones_word_y_pdf(drive_id, nombre, f"tte_{folio}_{numero}_{version}",
                                         folio=folio, numero=numero, version=version)
-                    with st.expander("Historial PDF · versiones anteriores", expanded=False):
-                        try:
-                            versiones = _borradores_expediente(folio, numero)
-                            anteriores = [v for v in versiones if int(v.get("Version") or 0) < version]
-                            eventos = _eventos_expediente(folio, numero)
-                            _mostrar_historial_pdf_por_version(
-                                folio, numero, anteriores, eventos,
-                                actual=next((v for v in versiones if int(v.get("Version") or 0) == version), None),
-                            )
-                        except Exception as error:
-                            st.warning(f"Historial temporalmente no disponible: {_mensaje_error_sheets(error)}")
+
+            # Historial independiente: sin sobrescribir versiones y sin nuevas
+            # llamadas a Sheets/Drive respecto al historial previo de la V14.3.
+            with st.container(key=f"tte_historial_panel_{clave}"):
+                st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>', unsafe_allow_html=True)
+                try:
+                    versiones = _borradores_expediente(folio, numero)
+                    anteriores = [v for v in versiones if int(v.get("Version") or 0) < version]
+                    eventos = _eventos_expediente(folio, numero)
+                    vigencia = next((v for v in versiones if int(v.get("Version") or 0) == version), None)
+                    fila_actual = [vigencia or registro]
+                    filas_hist = fila_actual + sorted(anteriores,
+                        key=lambda v: int(v.get("Version") or 0), reverse=True)
+                    tabla = [
+                        '<div class="tte-version-scroll"><table class="tte-version-table">',
+                        '<thead><tr><th style="width:14%">Versión</th>'
+                        '<th>Documento</th><th style="width:23%">Enviado por</th>'
+                        '<th style="width:22%">Fecha</th></tr></thead><tbody>',
+                    ]
+                    for item in filas_hist:
+                        n = int(item.get("Version") or 0)
+                        nombre_hist = Path(str(item.get("Nombre") or "Documento Word")).name
+                        fecha_hist = str(item.get("Fecha registro") or "")[:16].replace("T", " · ")
+                        usuario_hist = str(item.get("Usuario") or "—")
+                        etiqueta = '<span class="tte-version-pill">Vigente</span>' if n == version else '<span class="tte-version-pill anterior">Anterior</span>'
+                        tabla.append(
+                            f'<tr><td class="ver">V{n:02d}</td>'
+                            f'<td>{html.escape(nombre_hist)}<div style="margin-top:5px">{etiqueta}</div></td>'
+                            f'<td>{html.escape(usuario_hist)}</td><td>{html.escape(fecha_hist)}</td></tr>'
+                        )
+                    tabla.append('</tbody></table></div>')
+                    st.markdown(''.join(tabla), unsafe_allow_html=True)
+                    with st.expander("Consultar archivos anteriores, PDF y movimientos", expanded=False):
+                        _mostrar_historial_pdf_por_version(
+                            folio, numero, anteriores, eventos, actual=vigencia,
+                        )
+                except Exception as error:
+                    st.warning("Historial temporalmente no disponible: " + _mensaje_error_sheets(error))
+
         with side_col:
-            with st.container(key=f"tte_doc_relacionados_{clave}", border=True):
+            with st.container(key=f"tte_doc_relacionados_{clave}"):
+                st.markdown('<div class="tte-section-bar"><span>▱</span> DOCUMENTACIÓN VINCULADA</div>', unsafe_allow_html=True)
                 _documentos_relacionados_revision_tte(oficio_relacionado)
 
             with st.container(key=f"tte_meta_panel_{clave}"):
-                r_of = oficio_relacionado or {}
+                st.markdown('<div class="tte-section-bar"><span>▣</span> DATOS DEL EXPEDIENTE</div>', unsafe_allow_html=True)
+                relacionado = oficio_relacionado or {}
                 filas_meta = (
-                    ("Responsable", str(r_of.get("Responsable") or "Sin asignar")),
-                    ("Proyecto", str(r_of.get("Proyecto") or "No especificado")),
-                    ("Fecha de envío", str(registro.get("Fecha registro") or "No registrada")),
+                    ("Responsable", str(relacionado.get("Responsable") or "Sin asignar")),
+                    ("Proyecto", str(relacionado.get("Proyecto") or "No especificado")),
+                    ("Fecha de envío", str(registro.get("Fecha registro") or "No registrada")[:19].replace("T", " · ")),
                     ("Enviado por", usuario or "No registrado"),
                 )
                 st.markdown(
-                    '<div class="tte-data-title">Datos del expediente</div>' + ''.join(
-                        '<div class="tte-data-item"><span class="tte-data-key">' + html.escape(key)
-                        + '</span><span class="tte-data-value">' + html.escape(value) + '</span></div>'
-                        for key, value in filas_meta
-                    ), unsafe_allow_html=True,
+                    '<div class="tte-meta-grid">' + ''.join(
+                        '<div class="tte-meta-field"><div class="tte-meta-label">' + html.escape(k)
+                        + '</div><div class="tte-meta-value">' + html.escape(v) + '</div></div>'
+                        for k, v in filas_meta
+                    ) + '</div>', unsafe_allow_html=True,
                 )
-            st.markdown('<div class="tte-side-label">DICTAMEN DE REVISIÓN</div>', unsafe_allow_html=True)
             with st.container(key=f"tte_dictamen_panel_{clave}"):
+                st.markdown('<div class="tte-section-bar dictamen-bar"><span>⚖</span> PASO 02 · EMISIÓN DE DICTAMEN</div>', unsafe_allow_html=True)
                 st.markdown(
                     '<div class="dictamen-cabecera">'
                     '<div><div class="dictamen-kicker">PASO 02 · EMISIÓN DE DICTAMEN</div>'
