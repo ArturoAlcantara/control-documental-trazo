@@ -9264,268 +9264,365 @@ def _avances_setf_actualizar_estado(identificador, estado):
 
 
 def _avances_setf_tarjeta_grafica(tarea):
-    """Anillo individual en HTML/CSS, sin consultas ni librerías gráficas."""
+    """Tarjeta de progreso individual. Anillo CSS, sin librerías ni consultas extra."""
     porcentaje = _avances_setf_porcentaje_registrado(tarea)
     estado = _avances_setf_estado_visual(tarea)
-    tono = {"Pendiente": "#bd934e", "En proceso": "#0e5b80",
-            "Completado": "#348363"}.get(estado, "#0e5b80")
+    tono = {"Pendiente": "#bb8f40", "En proceso": "#116184",
+            "Completado": "#328064"}.get(estado, "#116184")
     valor_css = porcentaje if porcentaje is not None else 0
     valor_centro = f"{porcentaje}%" if porcentaje is not None else "—"
-    subtitulo = (f"{100 - porcentaje}% restante" if porcentaje is not None
-                 else "Porcentaje aún sin capturar")
+    pendiente = (f"{100 - porcentaje}% por completar" if porcentaje is not None
+                 else "Sin porcentaje capturado")
     clase = ("completada" if estado == "Completado" else
              "proceso" if estado == "En proceso" else "pendiente")
     titulo = html.escape(str(tarea.get("Titulo") or "Sin título"))
     responsable = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
     fecha = html.escape(str(tarea.get("Fecha objetivo") or "Sin fecha"))
-    prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
-    descripcion = html.escape(str(tarea.get("Descripcion") or ""))
     return (
-        f'<div class="setf-avances-grafica-card {clase}">'
-        f'<div class="setf-avances-grafica-title">{titulo}</div>'
-        f'<div class="setf-avances-grafica-meta">Responsable: {responsable}</div>'
-        f'<div class="setf-avances-grafica-body">'
-        f'<div class="setf-avances-anillo" role="img" '
+        f'<article class="setf-av15-graph-card {clase}">'
+        f'<div class="setf-av15-graph-title">{titulo}</div>'
+        f'<div class="setf-av15-graph-content">'
+        f'<div class="setf-av15-ring" role="img" '
         f'aria-label="Avance de {titulo}: {valor_centro}" '
         f'style="--avance:{valor_css}%;--tono:{tono}">'
-        f'<div class="setf-avances-anillo-interior">{valor_centro}</div></div>'
-        f'<div class="setf-avances-grafica-info">'
-        f'<span class="setf-avances-estado {clase}">{html.escape(estado)}</span>'
-        f'<span>{html.escape(subtitulo)}</span>'
-        f'<span>Fecha compromiso: {fecha}</span>'
-        f'<span>Prioridad: {prioridad}</span>'
-        f'</div></div>'
-        + (f'<p class="setf-avances-grafica-desc">{descripcion}</p>' if descripcion else "")
-        + '</div>'
+        f'<div class="setf-av15-ring-core">{valor_centro}</div></div>'
+        f'<div class="setf-av15-graph-detail">'
+        f'<span class="setf-av15-state {clase}">{html.escape(estado)}</span>'
+        f'<span class="setf-av15-remaining">{html.escape(pendiente)}</span>'
+        f'<span><b>Responsable:</b> {responsable}</span>'
+        f'<span><b>Compromiso:</b> {fecha}</span>'
+        f'</div></div></article>'
     )
 
 
 def _setf_vista_avances():
-    """Agenda SETF con porcentajes por actividad y gráficas independientes."""
+    """V15: agenda y gráficas por actividad en dos paneles, sin promedio general.
+
+    Únicamente rediseña la vista. Escrituras, autenticación, cachés y hojas
+    AVANCES_SETF_APP continúan utilizando las funciones de V14.9 sin cambios.
+    """
+    from datetime import timedelta
+
     _avances_setf_exigir_lectura()
     st.markdown("""<style>
-      /* Estilos exclusivos del módulo Avances: no cambian la barra superior. */
-      .setf-avances-hero {border-radius:15px;border-left:5px solid #c69b57;
-        background:linear-gradient(105deg,#092a42,#14526a);color:#fff;
-        padding:21px 26px;margin:9px 0 15px;}
-      .setf-avances-hero .kicker {color:#e5ba77;font-size:11px;font-weight:800;letter-spacing:1.8px;}
-      .setf-avances-hero h2 {color:#fff!important;margin:6px 0!important;font-size:27px!important;}
-      .setf-avances-hero p {margin:0;color:#e8f0f6;font-size:13px;}
-      .setf-avances-kpi {background:#fff;border:1px solid #dce5ec;border-radius:12px;
-        padding:13px 17px;min-height:88px;box-shadow:0 3px 12px rgba(20,50,70,.06);}
-      .setf-avances-kpi .value {font-size:28px;font-weight:820;color:#133a54;line-height:1.2;}
-      .setf-avances-kpi .label {font-size:12px;color:#5e7383;font-weight:700;}
-      .setf-avances-section {font-size:18px;font-weight:790;color:#19364e;
-        border-left:3px solid #c69b57;padding-left:12px;margin:16px 0 11px;}
-      [class*="st-key-setf_avances_tarea_"] {background:#fff!important;border:1px solid #dbe5eb!important;
-        border-radius:12px!important;padding:12px 15px!important;margin:7px 0!important;}
-      .setf-avances-tarea-title {font-size:15px;font-weight:750;color:#173c55;line-height:1.3;}
-      .setf-avances-tarea-meta {font-size:12px;color:#657c8d;margin-top:5px;}
-      .setf-avances-tarea-desc {font-size:12px;color:#475b68;margin-top:5px;}
-      .setf-avances-tag {display:inline-block;font-size:10px;font-weight:800;border-radius:99px;
-        padding:4px 9px;margin-top:7px;background:#f2e7d4;color:#815a24;}
-      .setf-avances-tag.hecho {background:#e2f2e7;color:#256342;}
-      .setf-avances-tag.proceso {background:#e1eaf4;color:#2c5c81;}
-      .setf-avances-grafica-card {min-height:238px;background:#fff;
-        border:1px solid #d9e4ed;border-radius:15px;padding:18px;
-        box-shadow:0 4px 15px rgba(17,45,62,.06);overflow-wrap:anywhere;}
-      .setf-avances-grafica-title {font-size:16px;font-weight:800;color:#16374d;
-        line-height:1.4;min-height:25px;}
-      .setf-avances-grafica-meta {font-size:12px;color:#6b7b87;margin:4px 0 13px;}
-      .setf-avances-grafica-body {display:flex;align-items:center;gap:18px;}
-      .setf-avances-anillo {width:120px;height:120px;flex:0 0 120px;
-        border-radius:50%;background:conic-gradient(var(--tono) 0 var(--avance),#e5ebef var(--avance) 100%);
+      /* V15: TODOS los estilos nuevos están restringidos al módulo Avances.
+         No se modifica la barra superior ni el espaciado de las otras páginas. */
+      .setf-avances-v15 {height:0;overflow:hidden;}
+      .setf-av15-hero {background:linear-gradient(108deg,#08273f 0%,#0c405c 70%,#105873 100%);
+        border-radius:16px;border-left:5px solid #c9a055;padding:24px 28px;
+        color:#fff;display:flex;align-items:center;gap:20px;
+        box-shadow:0 8px 22px rgba(13,40,62,.12);margin:11px 0 14px;}
+      .setf-av15-hero-icon {width:58px;height:58px;flex:0 0 58px;border-radius:13px;
+        border:2px solid #d6ae62;color:#f0c879;font-size:31px;
         display:flex;align-items:center;justify-content:center;}
-      .setf-avances-anillo-interior {width:88px;height:88px;border-radius:50%;
-        background:#fff;display:flex;justify-content:center;align-items:center;
-        font-size:22px;font-weight:850;color:#15394f;}
-      .setf-avances-grafica-info {display:flex;flex-direction:column;align-items:start;
-        gap:8px;min-width:0;font-size:12px;color:#526c7c;}
-      .setf-avances-estado {display:inline-flex;border-radius:24px;font-size:11px;
-        font-weight:800;padding:5px 9px;background:#f4ead8;color:#8f6329;}
-      .setf-avances-estado.proceso {background:#e0ecf6;color:#205c7b;}
-      .setf-avances-estado.completada {background:#e0f1e5;color:#246442;}
-      .setf-avances-grafica-desc {font-size:12px;color:#627582;line-height:1.45;
-        padding-top:11px;margin:12px 0 0;border-top:1px solid #e8edf1;}
-      @media(max-width:1000px) {.setf-avances-anillo {width:100px;height:100px;flex-basis:100px;}
-        .setf-avances-anillo-interior {width:74px;height:74px;font-size:19px;}
-        .setf-avances-grafica-body {gap:12px;}}
-      @media(max-width:650px) {.setf-avances-grafica-card {min-height:0;}
-        .setf-avances-grafica-body {flex-wrap:wrap;}}
-    </style>""", unsafe_allow_html=True)
+      .setf-av15-hero-kicker {font-size:10px;letter-spacing:2.1px;color:#e1b665;font-weight:850;}
+      .setf-av15-hero h2 {font-size:27px!important;color:#fff!important;margin:4px 0 5px!important;
+        padding:0!important;line-height:1.15!important;}
+      .setf-av15-hero p {color:#e3eef4;margin:0!important;font-size:13px;line-height:1.45;}
+      .setf-av15-kpi {height:94px;box-sizing:border-box;display:flex;gap:14px;align-items:center;
+        border:1px solid #d8e2e9;border-radius:13px;background:#fff;
+        box-shadow:0 5px 16px rgba(10,43,66,.065);padding:14px 17px;}
+      .setf-av15-kpi-icon {display:grid;place-items:center;flex:0 0 45px;width:45px;height:45px;
+        border-radius:12px;background:#f8f1e5;color:#ae7e26;font-size:24px;}
+      .setf-av15-kpi-value {font-size:27px;color:#12354d;line-height:1;font-weight:850;}
+      .setf-av15-kpi-label {font-size:12px;color:#556d7c;font-weight:650;margin-top:7px;}
+      .setf-av15-tab-divider {height:2px;background:#d0a05a;border-radius:2px;margin:6px 0 14px;}
+      [class*="st-key-setf_avances_v15_tabs"] [role="radiogroup"] {gap:0!important;}
+      [class*="st-key-setf_avances_v15_tabs"] [data-testid="stRadio"] label {font-weight:750!important;}
+      .setf-av15-panel-heading {display:flex;align-items:center;gap:10px;margin:0 0 4px;}
+      .setf-av15-panel-heading .icon {font-size:22px;color:#b78b3c;}
+      .setf-av15-panel-title {font-size:18px;font-weight:840;line-height:1.25;color:#102f47;}
+      .setf-av15-panel-desc {color:#68808e;font-size:12px;line-height:1.5;margin:0 0 15px;}
+      [class*="st-key-setf_avances_v15_left"],
+      [class*="st-key-setf_avances_v15_right"] {
+        background:#fff!important;border:1px solid #d7e1e8!important;
+        box-shadow:0 5px 17px rgba(12,43,66,.065)!important;
+        border-radius:15px!important;padding:18px 19px!important;
+        min-width:0!important;box-sizing:border-box!important;overflow:hidden!important;
+      }
+      [class*="st-key-setf_avances_v15_form"] {background:#fbfcfe!important;
+        border:1px solid #e1e8ee!important;border-radius:12px!important;padding:14px!important;
+        margin:0 0 15px!important;}
+      [class*="st-key-setf_avances_v15_form"] [data-testid="stFormSubmitButton"] button {
+        background:linear-gradient(100deg,#b6872b,#cb9b40)!important;
+        border-color:#ba8a31!important;color:#fff!important;font-weight:780!important;
+        min-height:41px!important;border-radius:9px!important;}
+      .setf-av15-list-caption {font-size:11px;letter-spacing:1.3px;
+        font-weight:850;color:#9b7436;border-left:3px solid #c9a158;
+        padding:4px 11px;margin:17px 0 10px;}
+      [class*="st-key-setf_avances_tarea_"] {
+        background:#fff!important;border:1px solid #e0e7ed!important;
+        border-radius:11px!important;padding:12px!important;margin:6px 0!important;
+        box-shadow:none!important;}
+      .setf-av15-item-title {font-size:13.5px;font-weight:810;color:#153a53;
+        line-height:1.35;overflow-wrap:anywhere;}
+      .setf-av15-item-meta {font-size:11px;color:#657b8b;margin:5px 0 6px;line-height:1.4;
+        overflow-wrap:anywhere;}
+      .setf-av15-item-desc {font-size:11px;color:#627887;line-height:1.45;margin:5px 0;}
+      .setf-av15-meter {height:9px;background:#e4eaf0;border-radius:50px;overflow:hidden;
+        margin:10px 0 5px;}
+      .setf-av15-meter-fill {height:100%;border-radius:50px;background:linear-gradient(90deg,#a97a2e,#d0a754);}
+      .setf-av15-item-percent {font-size:12px;color:#173e59;font-weight:800;}
+      .setf-av15-item-percent.none {color:#7a8791;font-weight:650;font-size:11px;}
+      .setf-av15-state {font-size:10px;font-weight:800;border-radius:30px;
+        padding:5px 9px;display:inline-flex;width:max-content;}
+      .setf-av15-state.pendiente {background:#fff0d8;color:#916321;}
+      .setf-av15-state.proceso {background:#e4f1f9;color:#1a5e86;}
+      .setf-av15-state.completada {background:#e0f1e8;color:#246647;}
+      .setf-av15-graph-card {background:#fcfdfe;border:1px solid #e0e8ef;
+        border-radius:12px;padding:14px;box-shadow:0 2px 10px rgba(20,47,65,.03);
+        margin:0 0 11px;min-width:0;overflow-wrap:anywhere;}
+      .setf-av15-graph-title {font-weight:810;font-size:14px;color:#13354d;
+        line-height:1.35;margin-bottom:13px;overflow-wrap:anywhere;}
+      .setf-av15-graph-content {display:flex;align-items:center;gap:20px;}
+      .setf-av15-ring {width:100px;height:100px;flex:0 0 100px;border-radius:50%;
+        display:flex;align-items:center;justify-content:center;
+        background:conic-gradient(var(--tono) 0 var(--avance),#e3e9ee var(--avance) 100%);}
+      .setf-av15-ring-core {width:72px;height:72px;border-radius:50%;background:white;
+        display:grid;place-items:center;color:#14364e;font-size:23px;font-weight:850;}
+      .setf-av15-graph-detail {display:flex;flex:1;min-width:0;flex-direction:column;
+        gap:8px;font-size:11px;line-height:1.3;color:#617787;}
+      .setf-av15-graph-detail b {color:#304e62;}
+      .setf-av15-remaining {font-weight:750;color:#425f70;}
+      .setf-av15-empty {border:1px dashed #cbdbe5;border-radius:11px;
+        background:#fbfdff;text-align:center;color:#657b8b;padding:24px 14px;font-size:13px;}
+      .setf-av15-right-foot {border-radius:9px;border:1px solid #e4d5b8;
+        background:#fcf7ed;color:#89642c;padding:11px 12px;
+        font-size:11.5px;line-height:1.45;margin-top:10px;}
+      @media(max-width:1100px) {
+        .setf-av15-graph-content {gap:12px;}
+        .setf-av15-ring {width:84px;height:84px;flex-basis:84px;}
+        .setf-av15-ring-core {width:61px;height:61px;font-size:20px;}
+      }
+      @media(max-width:750px) {
+        .setf-av15-hero {padding:18px 16px;gap:12px;}
+        .setf-av15-hero-icon {width:42px;height:42px;flex-basis:42px;font-size:24px;}
+        .setf-av15-hero h2 {font-size:22px!important;}
+        [class*="st-key-setf_avances_v15_left"],
+        [class*="st-key-setf_avances_v15_right"] {padding:14px!important;}
+      }
+    </style><div class="setf-avances-v15" aria-hidden="true"></div>""",
+    unsafe_allow_html=True)
 
-    # Regresar a la sección documental desde la que se abrió Avances.
+    # Se conserva la navegación y el origen de la V14.9.
     origen = st.session_state.get("setf_avances_origen", "Mis pendientes")
     if origen not in ("Mis pendientes", "Pendientes de la mesa"):
         origen = "Mis pendientes"
     if st.button("← Regresar a Pendientes", key="setf_avances_regresar"):
         st.session_state["setf_pend_vista"] = origen
         st.rerun()
-    st.markdown("""<div class="setf-avances-hero"><div class="kicker">SETF · AGENDA DE TRABAJO</div>
-        <h2>Avances de la mesa</h2>
-        <p>Seguimiento de actividades y compromisos, con porcentaje individual por tarea.</p>
-        </div>""", unsafe_allow_html=True)
+
+    st.markdown("""<div class="setf-av15-hero">
+      <div class="setf-av15-hero-icon">☷</div>
+      <div><div class="setf-av15-hero-kicker">SETF · AGENDA DE TRABAJO</div>
+      <h2>Avances de la mesa</h2>
+      <p>Actividades y compromisos de SETF · Porcentajes individuales por actividad</p></div>
+    </div>""", unsafe_allow_html=True)
+
     try:
         tareas = _avances_setf_leer_registros()
     except Exception as error:
         st.error("No se pudo consultar la agenda de avances: " + str(error))
-        st.info("La agenda se almacena en la pestaña AVANCES_SETF_APP del libro principal SETF.")
+        st.info("La agenda está en AVANCES_SETF_APP del libro principal de SETF.")
         return
     tareas = [t for t in tareas if str(t.get("Id") or "").strip()]
     editor = _avances_setf_puede_editar()
     cuenta = {estado: sum(1 for t in tareas if _avances_setf_estado_visual(t) == estado)
               for estado in _ESTADOS_AVANCES_SETF}
     indicadores = [
-        ("Total de actividades", len(tareas)),
-        ("Pendientes", cuenta["Pendiente"]),
-        ("En proceso", cuenta["En proceso"]),
-        ("Completadas", cuenta["Completado"]),
+        ("▤", "Total de actividades", len(tareas)),
+        ("◷", "Pendientes", cuenta["Pendiente"]),
+        ("↻", "En proceso", cuenta["En proceso"]),
+        ("✓", "Completadas", cuenta["Completado"]),
     ]
-    for columna, (rotulo, valor) in zip(st.columns(4, gap="small"), indicadores):
+    for columna, (icono, rotulo, valor) in zip(st.columns(4, gap="small"), indicadores):
         with columna:
-            st.markdown('<div class="setf-avances-kpi"><div class="value">'
-                        + str(valor).zfill(2) + '</div><div class="label">'
-                        + html.escape(rotulo) + '</div></div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="setf-av15-kpi"><span class="setf-av15-kpi-icon">'
+                + html.escape(icono) + '</span><div><div class="setf-av15-kpi-value">'
+                + f'{valor:02d}' + '</div><div class="setf-av15-kpi-label">'
+                + html.escape(rotulo) + '</div></div></div>', unsafe_allow_html=True,
+            )
 
-    vista = st.radio("Vista de avances", ("Agenda", "Estatus"), horizontal=True,
-                     key="setf_avances_subvista")
-
-    if vista == "Agenda" and editor:
-        with st.expander("＋ Registrar nueva actividad", expanded=True):
-            with st.form("setf_avances_form_nueva", clear_on_submit=True):
-                titulo = st.text_input("Actividad o pendiente *", max_chars=180,
-                                       placeholder="Ej. Revisar avances del proyecto...")
-                descripcion = st.text_area("Descripción / acuerdos (opcional)", max_chars=1000,
-                                           height=85)
-                c_resp, c_fecha, c_prio, c_avance = st.columns([1.5, 1, 1, 0.8], gap="small")
-                with c_resp:
-                    responsable = st.text_input("Encargado *", max_chars=120,
-                                                placeholder="Responsable del seguimiento")
-                with c_fecha:
-                    from datetime import timedelta
-                    fecha_objetivo = st.date_input(
-                        "Fecha compromiso", value=(_reuniones_ahora() + timedelta(days=7)).date(),
-                        format="DD/MM/YYYY")
-                with c_prio:
-                    prioridad = st.selectbox("Prioridad", ("Normal", "Alta", "Urgente"))
-                with c_avance:
-                    avance_nuevo = st.number_input("Avance (%)", min_value=0, max_value=100,
-                                                   value=0, step=1)
-                st.caption("El estado se asigna automáticamente: 0 % Pendiente · "
-                           "1–99 % En proceso · 100 % Completado.")
-                nuevo = st.form_submit_button("Guardar actividad", type="primary",
-                                               use_container_width=True)
-            if nuevo:
-                try:
-                    _avances_setf_crear(titulo, descripcion, responsable, fecha_objetivo,
-                                       prioridad, avance_nuevo)
-                    st.session_state["setf_avances_mensaje"] = "Actividad registrada con su avance individual."
-                    st.rerun()
-                except Exception as error:
-                    st.error("No se pudo registrar la actividad: " + str(error))
-    elif vista == "Agenda" and not editor:
-        st.caption("La Tte. Alondra y el Ing. Daniel registran y actualizan las actividades. "
-                   "Los demás integrantes de SETF tienen acceso de consulta.")
+    with st.container(key="setf_avances_v15_tabs"):
+        vista = st.radio("Vista de avances", ("Agenda", "Estatus"),
+                        horizontal=True, key="setf_avances_subvista",
+                        label_visibility="collapsed")
+    st.markdown('<div class="setf-av15-tab-divider"></div>', unsafe_allow_html=True)
 
     mensaje = st.session_state.pop("setf_avances_mensaje", None)
     if mensaje:
         st.success(mensaje)
 
-    st.markdown('<div class="setf-avances-section">'
-                + ("Gráficas individuales de avance" if vista == "Estatus" else "Checklist de actividades")
-                + '</div>', unsafe_allow_html=True)
-
-    busqueda_col, estatus_col = st.columns([2, 1], gap="small")
-    with busqueda_col:
-        filtro_texto = st.text_input("Buscar actividad", placeholder="Actividad, descripción o encargado...",
-                                     key="setf_avances_buscar")
-    with estatus_col:
-        filtro_est = st.selectbox("Mostrar", ["Todas", *_ESTADOS_AVANCES_SETF],
-                                  key="setf_avances_filtro_estado")
-    filtradas = []
-    termino = normalizar_texto(filtro_texto.strip())
-    for tarea in tareas:
-        est = _avances_setf_estado_visual(tarea)
-        if filtro_est != "Todas" and est != filtro_est:
-            continue
-        texto = " ".join(str(tarea.get(c) or "") for c in ("Titulo", "Descripcion", "Responsable"))
-        if termino and termino not in normalizar_texto(texto):
-            continue
-        filtradas.append(tarea)
-    filtradas.sort(key=lambda t: (_avances_setf_estado_visual(t) == "Completado",
-                                 str(t.get("Fecha objetivo") or "9999-12-31"),
-                                 str(t.get("Creado en") or "")))
-    if not filtradas:
-        st.info("No hay actividades que coincidan con los filtros.")
-        return
-
-    por_pagina = 9 if vista == "Estatus" else 10
-    paginas = max(1, (len(filtradas) + por_pagina - 1) // por_pagina)
-    pagina = st.selectbox("Página de actividades", options=list(range(1, paginas + 1)),
-                          format_func=lambda p: f"Página {p} de {paginas}",
-                          key="setf_avances_pagina") if paginas > 1 else 1
-    visibles = filtradas[(pagina - 1) * por_pagina:pagina * por_pagina]
-
-    if vista == "Estatus":
-        st.caption("Cada gráfica muestra exclusivamente el porcentaje de su actividad. "
-                   "No se promedian tareas distintas.")
-        for inicio in range(0, len(visibles), 3):
-            fila = st.columns(3, gap="medium")
-            for columna, tarea in zip(fila, visibles[inicio:inicio + 3]):
-                with columna:
-                    st.markdown(_avances_setf_tarjeta_grafica(tarea), unsafe_allow_html=True)
-        st.caption(f"Mostrando {len(visibles)} de {len(filtradas)} actividades. "
-                   "Los porcentajes se leen de AVANCES_SETF_APP.")
-        return
-
-    for tarea in visibles:
-        ident = str(tarea.get("Id") or "")
-        estado = _avances_setf_estado_visual(tarea)
-        porcentaje = _avances_setf_porcentaje_registrado(tarea)
-        hecho = estado == "Completado"
-        titulo = html.escape(str(tarea.get("Titulo") or "Sin título"))
-        responsable = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
-        descripcion = html.escape(str(tarea.get("Descripcion") or ""))
-        vencimiento = str(tarea.get("Fecha objetivo") or "")
-        prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
-        etiqueta = "hecho" if hecho else ("proceso" if estado == "En proceso" else "")
-        with st.container(key=f"setf_avances_tarea_{ident}"):
-            contenido, acciones = st.columns([3.0, 1.3], gap="medium", vertical_alignment="center")
-            with contenido:
-                st.markdown(f'<div class="setf-avances-tarea-title">'
-                            f'{"☑" if hecho else "☐"} &nbsp; {titulo}</div>'
-                            f'<div class="setf-avances-tarea-meta">Responsable: {responsable}'
-                            f' · Compromiso: {html.escape(vencimiento)} · {prioridad}</div>'
-                            + (f'<div class="setf-avances-tarea-desc">{descripcion}</div>' if descripcion else "")
-                            + f'<span class="setf-avances-tag {etiqueta}">{html.escape(estado)}</span>',
+    # Los mismos filtros sirven al checklist y a las gráficas individuales.
+    col_izq, col_der = st.columns([1.57, 1.0], gap="large", vertical_alignment="top")
+    with col_izq:
+        with st.container(key="setf_avances_v15_left"):
+            if vista == "Agenda" and editor:
+                st.markdown('<div class="setf-av15-panel-heading"><span class="icon">✚</span>'
+                            '<div class="setf-av15-panel-title">Registrar nueva actividad</div></div>'
+                            '<div class="setf-av15-panel-desc">Captura la actividad y el porcentaje de avance para llevar su seguimiento.</div>',
                             unsafe_allow_html=True)
-            with acciones:
-                if porcentaje is None:
-                    st.caption("Avance: sin porcentaje registrado")
+                with st.container(key="setf_avances_v15_form"):
+                    with st.form("setf_avances_form_nueva", clear_on_submit=True):
+                        titulo = st.text_input("Actividad o pendiente *", max_chars=180,
+                                                placeholder="Ej. Revisar los avances del proyecto")
+                        c_resp, c_fecha = st.columns([1.18, 1], gap="medium")
+                        with c_resp:
+                            responsable = st.text_input("Encargado *", max_chars=120,
+                                                        placeholder="Responsable del seguimiento")
+                        with c_fecha:
+                            fecha_objetivo = st.date_input(
+                                "Fecha compromiso", value=(_reuniones_ahora() + timedelta(days=7)).date(),
+                                format="DD/MM/YYYY")
+                        c_prio, c_avance = st.columns([1, 1], gap="medium")
+                        with c_prio:
+                            prioridad = st.selectbox("Prioridad", ("Normal", "Alta", "Urgente"))
+                        with c_avance:
+                            avance_nuevo = st.number_input("Avance (%)", min_value=0,
+                                                            max_value=100, value=0, step=1)
+                        descripcion = st.text_area("Descripción / acuerdos (opcional)",
+                                                   max_chars=1000, height=68)
+                        st.caption("0 % Pendiente · 1–99 % En proceso · 100 % Completado")
+                        nuevo = st.form_submit_button("＋ Registrar actividad", type="primary",
+                                                      use_container_width=True)
+                    if nuevo:
+                        try:
+                            _avances_setf_crear(titulo, descripcion, responsable,
+                                               fecha_objetivo, prioridad, avance_nuevo)
+                            st.session_state["setf_avances_mensaje"] = "Actividad registrada con su porcentaje."
+                            st.rerun()
+                        except Exception as error:
+                            st.error("No se pudo registrar la actividad: " + str(error))
+            elif vista == "Agenda" and not editor:
+                st.info("La Tte. Alondra y el Ing. Daniel registran actividades. "
+                        "Los demás integrantes de SETF pueden consultarlas.")
+
+            st.markdown('<div class="setf-av15-panel-heading"><span class="icon">☷</span>'
+                        '<div class="setf-av15-panel-title">Checklist de actividades</div></div>'
+                        '<div class="setf-av15-panel-desc">Consulta pendientes y actualiza el avance de cada tarea.</div>',
+                        unsafe_allow_html=True)
+            buscar_col, estado_col = st.columns([1.35, 1], gap="medium")
+            with buscar_col:
+                filtro_texto = st.text_input("Buscar actividad",
+                    placeholder="Actividad, descripción o responsable...", key="setf_avances_buscar")
+            with estado_col:
+                filtro_est = st.selectbox("Mostrar", ["Todas", *_ESTADOS_AVANCES_SETF],
+                                          key="setf_avances_filtro_estado")
+            termino = normalizar_texto(filtro_texto.strip())
+            filtradas = []
+            for tarea in tareas:
+                estado = _avances_setf_estado_visual(tarea)
+                if filtro_est != "Todas" and estado != filtro_est:
+                    continue
+                texto = " ".join(str(tarea.get(c) or "") for c in
+                                 ("Titulo", "Descripcion", "Responsable"))
+                if termino and termino not in normalizar_texto(texto):
+                    continue
+                filtradas.append(tarea)
+            filtradas.sort(key=lambda t: (
+                _avances_setf_estado_visual(t) == "Completado",
+                str(t.get("Fecha objetivo") or "9999-12-31"),
+                str(t.get("Creado en") or "")))
+            if not filtradas:
+                st.markdown('<div class="setf-av15-empty">No hay actividades que coincidan con los filtros.</div>',
+                            unsafe_allow_html=True)
+            else:
+                # Se muestran pocas filas, pero siempre existe acceso a todas
+                # mediante paginación, también con 10/50/100 actividades.
+                items_por_pagina = 5
+                total_paginas = (len(filtradas) + items_por_pagina - 1) // items_por_pagina
+                llave_pagina = "setf_avances_v15_pagina_lista"
+                if int(st.session_state.get(llave_pagina, 1)) > total_paginas:
+                    st.session_state[llave_pagina] = 1
+                if total_paginas > 1:
+                    pagina_lista = st.selectbox(
+                        "Página del checklist", list(range(1, total_paginas + 1)),
+                        key=llave_pagina,
+                        format_func=lambda p: f"Página {p} de {total_paginas}")
                 else:
-                    st.progress(porcentaje / 100, text=f"Avance: {porcentaje}%")
-                if editor:
-                    with st.expander("Actualizar %", expanded=False):
-                        with st.form(f"setf_avances_editar_form_{ident}"):
-                            nuevo_avance = st.number_input(
-                                "Avance de la actividad (%)", min_value=0, max_value=100,
-                                value=porcentaje if porcentaje is not None else 0,
-                                step=1, key=f"setf_avances_editar_valor_{ident}",
-                            )
-                            guardar = st.form_submit_button(
-                                "Guardar porcentaje", use_container_width=True,
-                            )
-                        if guardar:
-                            try:
-                                _avances_setf_actualizar_porcentaje(ident, nuevo_avance)
-                                st.session_state["setf_avances_mensaje"] = "Porcentaje actualizado."
-                                st.rerun()
-                            except Exception as error:
-                                st.error("No se pudo actualizar el avance: " + str(error))
+                    pagina_lista = 1
+                visibles = filtradas[(pagina_lista-1)*items_por_pagina:
+                                      pagina_lista*items_por_pagina]
+                for tarea in visibles:
+                    ident = str(tarea.get("Id") or "")
+                    estado = _avances_setf_estado_visual(tarea)
+                    porcentaje = _avances_setf_porcentaje_registrado(tarea)
+                    hecho = estado == "Completado"
+                    nombre = html.escape(str(tarea.get("Titulo") or "Sin título"))
+                    responsable_html = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
+                    descripcion_html = html.escape(str(tarea.get("Descripcion") or ""))
+                    fecha_html = html.escape(str(tarea.get("Fecha objetivo") or ""))
+                    prioridad_html = html.escape(str(tarea.get("Prioridad") or "Normal"))
+                    clase = "completada" if hecho else ("proceso" if estado == "En proceso" else "pendiente")
+                    valor_barra = porcentaje if porcentaje is not None else 0
+                    with st.container(key=f"setf_avances_tarea_{ident}"):
+                        info_col, avance_col = st.columns([1.6, 1], gap="medium",
+                                                           vertical_alignment="center")
+                        with info_col:
+                            st.markdown(
+                                f'<div class="setf-av15-item-title">{"☑" if hecho else "☐"} {nombre}</div>'
+                                f'<div class="setf-av15-item-meta">Responsable: {responsable_html}'
+                                f' · {fecha_html} · {prioridad_html}</div>'
+                                + (f'<div class="setf-av15-item-desc">{descripcion_html}</div>'
+                                   if descripcion_html else "")
+                                + f'<span class="setf-av15-state {clase}">{html.escape(estado)}</span>',
+                                unsafe_allow_html=True)
+                        with avance_col:
+                            st.markdown(
+                                f'<div class="setf-av15-item-percent {"none" if porcentaje is None else ""}">'
+                                f'{str(porcentaje) + "%" if porcentaje is not None else "Sin porcentaje"}</div>'
+                                f'<div class="setf-av15-meter"><div class="setf-av15-meter-fill" '
+                                f'style="width:{valor_barra}%"></div></div>',
+                                unsafe_allow_html=True)
+                            if editor:
+                                with st.expander("Actualizar %", expanded=False):
+                                    with st.form(f"setf_avances_editar_form_{ident}"):
+                                        nuevo_avance = st.number_input(
+                                            "Avance de la actividad (%)", min_value=0,
+                                            max_value=100,
+                                            value=porcentaje if porcentaje is not None else 0,
+                                            step=1, key=f"setf_avances_editar_valor_{ident}")
+                                        guardar = st.form_submit_button("Guardar", use_container_width=True)
+                                    if guardar:
+                                        try:
+                                            _avances_setf_actualizar_porcentaje(ident, nuevo_avance)
+                                            st.session_state["setf_avances_mensaje"] = "Porcentaje actualizado."
+                                            st.rerun()
+                                        except Exception as error:
+                                            st.error("No se pudo actualizar el avance: " + str(error))
+                st.caption(f"Mostrando {len(visibles)} de {len(filtradas)} actividades.")
+
+    with col_der:
+        with st.container(key="setf_avances_v15_right"):
+            st.markdown('<div class="setf-av15-panel-heading"><span class="icon">◕</span>'
+                        '<div class="setf-av15-panel-title">Estatus por actividad</div></div>'
+                        '<div class="setf-av15-panel-desc">Cada gráfica representa solo el porcentaje capturado para esa actividad.</div>',
+                        unsafe_allow_html=True)
+            if not filtradas:
+                st.markdown('<div class="setf-av15-empty">Las gráficas aparecerán cuando haya actividades.</div>',
+                            unsafe_allow_html=True)
+            else:
+                graficas_por_pagina = 4 if vista == "Estatus" else 3
+                total_graficas = (len(filtradas) + graficas_por_pagina - 1) // graficas_por_pagina
+                llave_graficas = "setf_avances_v15_pagina_graficas"
+                if int(st.session_state.get(llave_graficas, 1)) > total_graficas:
+                    st.session_state[llave_graficas] = 1
+                if total_graficas > 1:
+                    pagina_graficas = st.selectbox(
+                        "Página de gráficas", list(range(1, total_graficas + 1)),
+                        key=llave_graficas,
+                        format_func=lambda p: f"Página {p} de {total_graficas}")
                 else:
-                    st.caption("Solo lectura")
-    st.caption(f"Mostrando {len(visibles)} de {len(filtradas)} actividades. "
-               "Cada porcentaje se guarda en Google Sheets.")
+                    pagina_graficas = 1
+                graficas = filtradas[(pagina_graficas - 1) * graficas_por_pagina:
+                                    pagina_graficas * graficas_por_pagina]
+                for tarea in graficas:
+                    st.markdown(_avances_setf_tarjeta_grafica(tarea), unsafe_allow_html=True)
+                st.markdown('<div class="setf-av15-right-foot">'
+                            '<b>Avance individual:</b> 0 % es pendiente, 1–99 % es en proceso '
+                            'y 100 % es completado. No se mezclan los porcentajes entre tareas.'
+                            '</div>', unsafe_allow_html=True)
 
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
