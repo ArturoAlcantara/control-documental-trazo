@@ -16368,6 +16368,11 @@ _REUNIONES_HIST_CABECERAS = [
 ]
 # Registro adicional de minutas por reunión; no modifica las siete columnas
 # de REUNIONES_APP ni las pestañas históricas MINUTAS y Reuniones.
+_REUNIONES_BAJAS_TITULO = "REUNIONES_APP_BAJAS"
+_REUNIONES_BAJAS_CABECERAS = [
+    "ID reunión", "Fila origen", "Huella", "Motivo", "Eliminado por",
+    "Eliminado el", "Datos (JSON)", "Estado original", "Minuta (JSON)",
+]
 _REUNIONES_MINUTAS_TITULO = "REUNIONES_APP_MINUTAS"
 _REUNIONES_MINUTAS_CABECERAS = [
     "ID reunión", "Estado minuta", "Enlace minuta", "Motivo o compromiso",
@@ -16570,6 +16575,20 @@ def _reuniones_leer(libro, ws):
                 "fecha_compromiso": datos_minuta[4], "observaciones": datos_minuta[5],
                 "raw": datos_minuta, "fila_seguimiento": indice_minuta,
             }
+    # La baja lógica no desplaza filas ni elimina datos de las hojas auxiliares.
+    # Filtrar aquí garantiza coherencia en agenda, búsqueda, estadísticas,
+    # minutas y avisos. Lectura en bloque, nunca una consulta por reunión.
+    hoja_bajas = _reuniones_hoja_auxiliar(
+        libro, _REUNIONES_BAJAS_TITULO, _REUNIONES_BAJAS_CABECERAS,
+    )
+    ids_eliminados, huellas_eliminadas = set(), set()
+    if hoja_bajas is not None:
+        for fila_baja in hoja_bajas.get_all_values()[1:]:
+            campos_baja = (list(fila_baja) + [""] * 9)[:9]
+            if campos_baja[0].strip():
+                ids_eliminados.add(campos_baja[0].strip())
+            if campos_baja[1].strip() and campos_baja[2].strip():
+                huellas_eliminadas.add((campos_baja[1].strip(), campos_baja[2].strip()))
     colores = {}  # La pestaña nueva no depende del coloreado de la histórica.
     hoy = _reuniones_ahora().date()
     salida = []
@@ -16584,6 +16603,9 @@ def _reuniones_leer(libro, ws):
         # Si se reordenó la hoja o se cambió desde Sheets, no asociar un
         # estado ajeno solo porque sigue ocupando la misma posición.
         meta = meta if meta and meta["huella"] == huella else None
+        if ((meta and meta["id"] in ids_eliminados)
+                or (str(numero_fila), huella) in huellas_eliminadas):
+            continue
         estado = (meta["estado"] if meta and meta["estado"] in _REUNIONES_ESTADOS
                   else colores.get(numero_fila, "Programada" if fecha >= hoy else "Por confirmar"))
         salida.append({
@@ -16751,6 +16773,7 @@ def _reuniones_guardar_seguimiento_minuta(original, estado, enlace, motivo,
     datos = _reuniones_validar_minuta(estado, enlace, motivo, fecha_compromiso, observaciones)
     with _candado_minutas_instancia():
         libro, ws = _reuniones_hoja()
+        _reuniones_verificar_no_eliminada(libro, original)
         fila = int(original["fila"])
         actuales = ws.get(f"A{fila}:G{fila}", value_render_option="FORMATTED_VALUE")
         valores = (list(actuales[0]) + [""] * 7)[:7] if actuales else [""] * 7
@@ -17072,6 +17095,7 @@ def _reuniones_guardar_edicion(original, fecha, hora, asunto, ubicacion, respons
     datos = _reuniones_revisar_datos(fecha, hora, asunto, ubicacion, responsable, antecedente, estado)
     with _candado_minutas_instancia():
         libro, ws = _reuniones_hoja()
+        _reuniones_verificar_no_eliminada(libro, original)
         fila = int(original["fila"])
         valores_actuales = ws.get(f"A{fila}:G{fila}", value_render_option="FORMATTED_VALUE")
         valores_actuales = (list(valores_actuales[0]) + [""] * 7)[:7] if valores_actuales else [""] * 7
@@ -17150,6 +17174,128 @@ def _reuniones_guardar_edicion(original, fecha, hora, asunto, ubicacion, respons
             pass
     _reuniones_avisos_cacheadas.clear()
     _setf_notificaciones_por_usuario.clear()
+    return True
+
+
+def _reuniones_verificar_no_eliminada(libro, original):
+    """Impide guardar ediciones/minutas desde pestañas abiertas antes de una baja."""
+    bajas = _reuniones_hoja_auxiliar(
+        libro, _REUNIONES_BAJAS_TITULO, _REUNIONES_BAJAS_CABECERAS,
+    )
+    if bajas is None:
+        return
+    fila = str(original["fila"])
+    huella = str(original["huella"])
+    id_registro = str(original.get("id") or "").strip()
+    for registro in bajas.get_all_values()[1:]:
+        datos_baja = (list(registro) + [""] * 9)[:9]
+        if ((id_registro and datos_baja[0] == id_registro)
+                or (datos_baja[1] == fila and datos_baja[2] == huella)):
+            raise ValueError("Esta reunión fue eliminada por otro usuario. "
+                             "Actualiza la página; no se guardaron cambios.")
+
+
+def _reuniones_eliminar_controladamente(original, motivo, confirmar=False):
+    """Oculta una reunión del sistema con respaldo y auditoría en Sheets.
+
+    No usa delete_rows: las filas de REUNIONES_APP son claves de referencia
+    para REUNIONES_APP_ESTADOS, historiales y minutas vinculadas. La información
+    original se conserva para revisión y recuperación administrativa.
+    """
+    _exigir_reuniones_setf()
+    motivo = str(motivo or "").strip()
+    if not confirmar:
+        raise ValueError("Debes confirmar expresamente la eliminación de la reunión.")
+    if len(motivo) < 10:
+        raise ValueError("Describe el motivo de la eliminación (mínimo 10 caracteres).")
+    if len(motivo) > 500:
+        raise ValueError("El motivo no debe superar 500 caracteres.")
+
+    with _candado_minutas_instancia():
+        libro, ws = _reuniones_hoja()
+        fila = int(original["fila"])
+        bloque = ws.get(f"A{fila}:G{fila}", value_render_option="FORMATTED_VALUE")
+        datos = (list(bloque[0]) + [""] * 7)[:7] if bloque else [""] * 7
+        if datos != original["datos"] or _reuniones_huella(datos) != original["huella"]:
+            raise ValueError("Esta reunión cambió desde que la seleccionaste. Actualiza antes de eliminar.")
+        meta = original.get("meta")
+        if meta and meta.get("meta_fila"):
+            hoja_meta = _reuniones_hoja_auxiliar(
+                libro, _REUNIONES_META_TITULO, _REUNIONES_META_CABECERAS,
+            )
+            if hoja_meta is None:
+                raise ValueError("No se encontraron los metadatos de la reunión. Actualiza.")
+            bloque_meta = hoja_meta.get(
+                f"A{int(meta['meta_fila'])}:I{int(meta['meta_fila'])}",
+                value_render_option="FORMATTED_VALUE",
+            )
+            actual_meta = (list(bloque_meta[0]) + [""] * 9)[:9] if bloque_meta else [""] * 9
+            if (actual_meta[0] != str(fila)
+                    or actual_meta[1] != original["huella"]
+                    or actual_meta[2] != original["estado"]
+                    or actual_meta[3] != (original.get("id") or "")):
+                raise ValueError("Otra persona modificó el estado de la reunión. Actualiza.")
+        elif original.get("id"):
+            raise ValueError("Faltan los metadatos de esta reunión. Actualiza y verifica la hoja.")
+
+        # La minuta enlazada también debe seguir siendo la que se mostró.
+        reunion_id = original.get("id") or secrets.token_hex(12)
+        if original.get("id"):
+            hoja_minutas = _reuniones_hoja_auxiliar(
+                libro, _REUNIONES_MINUTAS_TITULO, _REUNIONES_MINUTAS_CABECERAS,
+            )
+            if hoja_minutas is None and (original.get("minuta") or {}).get("raw") is not None:
+                raise ValueError("Ya no se encontró la minuta vinculada. Actualiza antes de eliminar.")
+            if hoja_minutas is not None:
+                coincidencias = [(list(f) + [""] * 10)[:10]
+                                  for f in hoja_minutas.get_all_values()[1:]
+                                  if f and str(f[0]).strip() == reunion_id]
+                if len(coincidencias) > 1 or (coincidencias[0] if coincidencias else None) != (
+                    original.get("minuta") or {}).get("raw"):
+                    raise ValueError("La minuta de esta reunión cambió. Actualiza antes de eliminar.")
+
+        hoja_bajas = _reuniones_hoja_auxiliar(
+            libro, _REUNIONES_BAJAS_TITULO, _REUNIONES_BAJAS_CABECERAS, crear=True,
+        )
+        for baja in hoja_bajas.get_all_values()[1:]:
+            valores = (list(baja) + [""] * 9)[:9]
+            if valores[0] == reunion_id or (valores[1] == str(fila) and valores[2] == original["huella"]):
+                raise ValueError("La reunión ya figura como eliminada. Actualiza la página.")
+
+        # Asignar ID estable a reuniones antiguas sin metadatos.
+        if not original.get("id"):
+            _reuniones_guardar_metadata(
+                libro, fila, original["huella"], original["estado"], reunion_id,
+                meta, cierre_automatico=bool(original.get("cierre_automatico")),
+            )
+        momento = _reuniones_ahora().isoformat(timespec="seconds")
+        minuta = original.get("minuta") or _REUNIONES_MINUTAS_VACIA
+        snapshot_minuta = {k: minuta.get(k, "") for k in (
+            "estado", "enlace", "motivo", "fecha_compromiso", "observaciones",
+        )}
+        try:
+            hoja_bajas.append_row([
+                reunion_id, str(fila), original["huella"],
+                _texto_sheets_seguro(motivo), identificador_sesion(), momento,
+                json.dumps(datos, ensure_ascii=False), original["estado"],
+                json.dumps(snapshot_minuta, ensure_ascii=False),
+            ], value_input_option="RAW")
+        except Exception as exc:
+            raise RuntimeError("No se confirmó la eliminación en REUNIONES_APP_BAJAS. "
+                               "Comprueba esa pestaña antes de reintentar, para evitar duplicados. "
+                               f"Detalle: {exc}") from exc
+        # El registro ya quedó oculto aunque falle la bitácora secundaria.
+        _reuniones_avisos_cacheadas.clear()
+        _setf_notificaciones_por_usuario.clear()
+        try:
+            _reuniones_registrar_historial(
+                libro, reunion_id, fila, "Eliminación",
+                {"datos": datos, "estado": original["estado"], "minuta": snapshot_minuta},
+                {"datos": datos, "estado": "Eliminada", "motivo": motivo},
+            )
+        except Exception as exc:
+            raise RuntimeError("La reunión YA se eliminó de las vistas, pero la bitácora "
+                               f"secundaria no pudo actualizarse: {exc}") from exc
     return True
 
 
@@ -18110,8 +18256,9 @@ def _modulo_reuniones_setf():
     except Exception:
         st.warning("No se pudo aplicar el cierre automático de algunas reuniones. "
                    "Las reuniones conservan su estado anterior; puedes actualizarlas manualmente.")
-    if st.session_state.pop("reun_exito", ""):
-        st.success("La reunión se guardó en Control Interno SETF y se registró su historial.")
+    mensaje_reunion = st.session_state.pop("reun_exito", "")
+    if mensaje_reunion:
+        st.success(str(mensaje_reunion))
 
     hoy = _reuniones_ahora().date()
     from datetime import timedelta as _timedelta_reun
@@ -18139,7 +18286,7 @@ def _modulo_reuniones_setf():
                "consultar y modificar todas las reuniones. Los cambios quedan registrados por usuario.")
 
     pestana_agenda, pestana_registro, pestana_editar, pestana_seguimiento, pestana_historial = st.tabs([
-        "▦ Agenda y calendario", "＋ Nueva reunión", "✎ Editar reuniones",
+        "▦ Agenda y calendario", "＋ Nueva reunión", "✎ Editar / eliminar",
         "▤ Minutas y seguimiento", "◷ Historial",
     ])
     # El catálogo se obtiene de las cuentas SETF, NO de las reuniones registradas.
@@ -18703,12 +18850,20 @@ def _modulo_reuniones_setf():
         }
         [class*="st-key-reun_editar_formulario"] {border-top:1px solid #dedbd2;
             padding-top:14px;margin-top:13px}
+        [class*="st-key-reun_confirmar_baja"] {background:#fff9f7!important;
+            border:1px solid #e8beb5!important;border-radius:11px!important;
+            padding:17px!important;margin:12px 0 3px!important}
+        .reun-baja-advertencia strong {color:#9d3d35;font-size:15px}
+        .reun-baja-advertencia p {color:#6d4f4a;font-size:12px;
+            line-height:1.6;margin:7px 0 12px}
+        [class*="st-key-reun_confirmar_baja"] [data-testid="stForm"] {
+            background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important}
         </style>
         """, unsafe_allow_html=True)
-        st.markdown('<div class="setf-reun-seccion">Buscar y editar reuniones</div>',
+        st.markdown('<div class="setf-reun-seccion">Administrar reuniones</div>',
                     unsafe_allow_html=True)
-        st.markdown('<div class="setf-reun-sub">Primero localiza la reunión por fecha o asunto, '
-                    'confirma sus datos y después abre el formulario de edición.</div>',
+        st.markdown('<div class="setf-reun-sub">Busca un registro para corregir sus datos '
+                    'o retirarlo de la agenda mediante eliminación controlada.</div>',
                     unsafe_allow_html=True)
         if not reuniones:
             st.info("No hay reuniones con una fecha reconocible para editar.")
@@ -18772,6 +18927,8 @@ def _modulo_reuniones_setf():
                 reuniones_filtradas.append(registro)
 
             st.markdown(f"**{len(reuniones_filtradas)} reunión(es) encontradas**")
+            st.caption("Para corregir datos usa Editar. Para anular una cita usa Estado: Cancelada. "
+                       "Para quitar un registro erróneo de todas las vistas usa Eliminar reunión.")
             seleccion_actual = st.session_state.get("reun_editar_actual")
             por_pagina = 5
             total_paginas = max(1, (len(reuniones_filtradas) + por_pagina - 1) // por_pagina)
@@ -18812,6 +18969,7 @@ def _modulo_reuniones_setf():
                                        use_container_width=True):
                             st.session_state.reun_editar_actual = fila
                             st.session_state.reun_editar_modo = False
+                            st.session_state.reun_editar_eliminar = False
                             st.rerun()
 
             if total_paginas > 1:
@@ -18847,18 +19005,61 @@ def _modulo_reuniones_setf():
                         f'<br><strong>Antecedente:</strong> {html.escape(r["antecedente"] or "Sin antecedente")}'
                         '</div>', unsafe_allow_html=True)
                     if not st.session_state.get("reun_editar_modo", False):
-                        editar_boton, quitar_boton = st.columns([2, 1])
+                        editar_boton, eliminar_boton, quitar_boton = st.columns([2.0, 1.3, 1.05], gap="small")
                         with editar_boton:
                             if st.button("✎ Editar esta reunión", type="primary",
                                          use_container_width=True, key="reun_editar_abrir"):
                                 st.session_state.reun_editar_modo = True
+                                st.session_state.reun_editar_eliminar = False
+                                st.rerun()
+                        with eliminar_boton:
+                            if st.button("🗑 Eliminar reunión", use_container_width=True,
+                                         key="reun_editar_abrir_eliminar", type="secondary"):
+                                st.session_state.reun_editar_eliminar = True
                                 st.rerun()
                         with quitar_boton:
-                            if st.button("Cancelar selección", use_container_width=True,
+                            if st.button("Cerrar selección", use_container_width=True,
                                          key="reun_editar_quitar"):
                                 st.session_state.reun_editar_actual = None
                                 st.session_state.reun_editar_modo = False
+                                st.session_state.reun_editar_eliminar = False
                                 st.rerun()
+                        if st.session_state.get("reun_editar_eliminar", False):
+                            with st.container(key="reun_confirmar_baja"):
+                                st.markdown('<div class="reun-baja-advertencia"><strong>Confirmar eliminación de reunión</strong>'
+                                            '<p>Esta acción es distinta de «Cancelada». Retira la reunión de la agenda, '
+                                            'las búsquedas y el seguimiento. No borra físicamente la fila de Sheets: '
+                                            'conserva la información para auditoría y recuperación administrativa.</p></div>',
+                                            unsafe_allow_html=True)
+                                if (r.get("minuta") or {}).get("raw"):
+                                    st.warning("Esta reunión tiene un registro de minuta vinculado. "
+                                               "También dejará de aparecer en el seguimiento; su respaldo se conservará.")
+                                with st.form(key=f"reun_baja_form_{seleccion_actual}"):
+                                    motivo_baja = st.text_area("Motivo de la eliminación *", max_chars=500,
+                                        placeholder="Ej. Registro duplicado o información capturada por error.")
+                                    confirmar_baja = st.checkbox(
+                                        "Confirmo que deseo eliminar esta reunión del sistema")
+                                    accion_baja, accion_volver = st.columns([1, 1], gap="small")
+                                    with accion_baja:
+                                        aplicar_baja = st.form_submit_button(
+                                            "Confirmar eliminación", use_container_width=True)
+                                    with accion_volver:
+                                        cancelar_baja = st.form_submit_button(
+                                            "Volver sin eliminar", use_container_width=True)
+                                if cancelar_baja:
+                                    st.session_state.reun_editar_eliminar = False
+                                    st.rerun()
+                                if aplicar_baja:
+                                    try:
+                                        _reuniones_eliminar_controladamente(
+                                            r, motivo_baja, confirmar=confirmar_baja)
+                                        st.session_state.reun_exito = "Reunión eliminada de las vistas y respaldada en auditoría."
+                                        st.session_state.reun_editar_actual = None
+                                        st.session_state.reun_editar_modo = False
+                                        st.session_state.reun_editar_eliminar = False
+                                        st.rerun()
+                                    except Exception as error:
+                                        st.error(f"No se pudo completar la eliminación: {error}")
                     else:
                         with st.container(key="reun_editar_formulario"):
                             st.markdown("**Editar datos y seguimiento**")
@@ -18915,108 +19116,114 @@ def _modulo_reuniones_setf():
                 st.caption("Selecciona una reunión de la lista para revisar sus datos antes de editarla.")
 
     with pestana_seguimiento:
-        # V15.6: rediseño exclusivamente visual del seguimiento de minutas.
-        # Reutiliza los datos de reuniones ya cargados; no altera su escritura,
-        # su hoja de Sheets, sus validaciones ni la bitácora existente.
+        # V15.7: renovación VISUAL exclusiva del seguimiento de minutas.
+        # Mantiene los mismos filtros, valores persistidos, validaciones,
+        # escritura e historial; no añade lecturas automáticas a Sheets.
         st.markdown("""
         <style>
-        .reun-minuta-hero {position:relative;overflow:hidden;isolation:isolate;
-          background:linear-gradient(106deg,#0d263b 0%,#13405a 72%,#164b62 100%);
-          border-left:5px solid #c69849;border-radius:15px;padding:24px 29px;
-          color:#fff;margin:9px 0 17px;box-shadow:0 9px 24px rgba(19,46,61,.13)}
-        .reun-minuta-hero:after {content:"";position:absolute;right:-32px;top:-35px;
-          width:270px;height:220px;border:1px solid rgba(226,194,137,.24);
-          transform:skew(-27deg) rotate(-12deg);box-shadow:-26px 23px 0 -23px #bf995b,
-          -67px 60px 0 -64px rgba(226,194,137,.5);pointer-events:none}
-        .reun-minuta-eyebrow {font-size:10px;letter-spacing:2px;color:#e0ba78;
-          font-weight:850;margin-bottom:7px}
-        .reun-minuta-hero h2 {font-size:clamp(22px,2.25vw,32px)!important;line-height:1.16;
-          font-weight:850;color:#fff!important;margin:3px 0 8px!important;letter-spacing:-.5px}
-        .reun-minuta-hero p {color:#dbe5eb!important;font-size:13px;line-height:1.4;margin:0!important;
-          max-width:770px;position:relative;z-index:2}
-        .reun-minuta-kpi {display:flex;align-items:center;gap:13px;min-height:92px;
-          border:1px solid #dfe5e9;border-bottom:3px solid #c69c58;
-          border-radius:12px;padding:13px 16px;background:rgba(255,255,255,.98);
-          box-shadow:0 5px 15px rgba(24,49,61,.07);margin-bottom:12px}
-        .reun-minuta-kpi .icono {height:43px;min-width:43px;display:flex;
-          align-items:center;justify-content:center;border-radius:10px;background:#faf2e4;
-          color:#a97d36;font-size:22px;font-weight:750}
-        .reun-minuta-kpi .etiqueta {font-size:12px;font-weight:730;color:#445d6a;line-height:1.3}
-        .reun-minuta-kpi strong {display:block;color:#142f42;font-size:28px;line-height:1.15;
-          font-weight:850;margin-top:2px;font-variant-numeric:tabular-nums}
+        /* V15.8: seguimiento como una sección natural de Gestión de reuniones. */
+        .reun-minuta-cabecera {display:flex;align-items:center;justify-content:space-between;
+          gap:14px;border-bottom:2px solid #e7dac4;padding:5px 2px 16px;margin:6px 0 14px}
+        .reun-minuta-cabecera .micro {font-size:10px;color:#ae823d;font-weight:850;
+          letter-spacing:1.7px;text-transform:uppercase}
+        .reun-minuta-cabecera h2 {font-size:clamp(22px,2.4vw,30px)!important;
+          letter-spacing:-.65px;line-height:1.25;margin:4px 0 5px!important;color:#15374b!important}
+        .reun-minuta-cabecera p {font-size:13px;color:#617887;margin:0;line-height:1.45}
+        .reun-minuta-cabecera .tag {border-radius:100px;background:#f4ead8;color:#866125;
+          font-weight:750;font-size:11px;padding:8px 12px;white-space:nowrap}
+        .reun-minuta-kpi {display:flex;align-items:center;gap:11px;min-height:69px;
+          background:#fff;border:1px solid #e0e7e9;border-bottom:3px solid #bc9251;
+          border-radius:11px;padding:10px 12px;box-shadow:0 3px 12px rgba(23,49,65,.05);
+          margin-bottom:11px;min-width:0}
+        .reun-minuta-kpi .icono {flex:0 0 33px;height:33px;border-radius:9px;
+          display:flex;align-items:center;justify-content:center;
+          color:#a8792e;background:#faf1e2;font-size:18px;font-weight:800}
+        .reun-minuta-kpi .etiqueta {color:#546c78;font-size:11px;font-weight:750;line-height:1.25}
+        .reun-minuta-kpi strong {display:block;color:#15374b;font-size:24px;font-weight:850;
+          line-height:1.15;font-variant-numeric:tabular-nums}
         .reun-minuta-block-title {display:flex;align-items:center;gap:10px;
-          font-weight:850;font-size:16px;color:#193849;margin:0 0 6px}
-        .reun-minuta-block-title .icono {font-size:19px;color:#bc8c3d}
-        .reun-minuta-block-sub {color:#6a7b85;font-size:12px;margin:0 0 12px}
-        .st-key-reun_minuta_filtros, .st-key-reun_minuta_form_card,
-        .st-key-reun_minuta_acerca, .st-key-reun_minuta_resumen,
-        .st-key-reun_minuta_historial {background:rgba(255,255,255,.98)!important;
-          border:1px solid #dfe5e8!important;border-radius:14px!important;
-          padding:17px 19px!important;
-          box-shadow:0 6px 17px rgba(22,49,63,.065)!important;
-          margin:0 0 16px!important;min-width:0!important}
-        .st-key-reun_minuta_form_card {border-left:3px solid #c59a52!important}
-        .st-key-reun_minuta_filtros {padding:15px 19px 9px!important}
-        .st-key-reun_minuta_filtros [data-testid="stHorizontalBlock"] {align-items:end!important}
+          font-size:16px;font-weight:810;line-height:1.35;color:#183b51;margin:0 0 6px}
+        .reun-minuta-block-title .icono {color:#b58b47;font-size:18px}
+        .reun-minuta-block-sub {font-size:12px;line-height:1.45;color:#67808b;margin:0 0 12px}
+        .st-key-reun_minuta_filtros,.st-key-reun_minuta_form_card,
+        .st-key-reun_minuta_resumen,.st-key-reun_minuta_historial {
+          background:#fff!important;border:1px solid #e0e6e9!important;
+          border-radius:13px!important;padding:17px 19px!important;
+          box-shadow:0 4px 15px rgba(24,50,65,.05)!important;
+          min-width:0!important;margin-bottom:12px!important}
+        .st-key-reun_minuta_filtros {padding:13px 17px 8px!important}
+        .st-key-reun_minuta_form_card {border-top:3px solid #bd9350!important}
+        .st-key-reun_minuta_resumen {border-top:3px solid #31566a!important}
         .st-key-reun_minuta_filtros [data-testid="stWidgetLabel"] p,
         .st-key-reun_minuta_form_card [data-testid="stWidgetLabel"] p {
-          font-weight:730!important;font-size:12px!important;color:#2b4657!important}
-        .st-key-reun_minuta_form_card [data-testid="stForm"] {background:transparent!important;
-          border:none!important;padding:0!important}
-        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button {background:
-          linear-gradient(115deg,#ad7a19,#d5aa58)!important;color:#fff!important;
-          border:1px solid #c49647!important;border-radius:9px!important;
-          min-height:43px!important;font-weight:850!important}
-        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button p {color:#fff!important;
-          font-weight:850!important}
-        .st-key-reun_minuta_form_card [data-testid="stTextArea"] textarea {min-height:70px!important}
-        .reun-minuta-ficha {display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));
-          background:#fffaf2;border:1px solid #d9bf87;border-left:4px solid #bd8e45;
-          border-radius:12px;padding:15px 19px;gap:10px;margin:2px 0 17px;
-          box-shadow:0 3px 12px rgba(24,47,58,.045)}
-        .reun-minuta-ficha > div {min-width:0;padding:1px 9px;border-right:1px solid #eadfc9}
+          font-size:13px!important;font-weight:720!important;color:#2b4b5d!important}
+        .st-key-reun_minuta_form_card [data-testid="stForm"] {
+          background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important}
+        .st-key-reun_minuta_form_card input,.st-key-reun_minuta_form_card textarea,
+        .st-key-reun_minuta_filtros input {background:#f6f8f9!important;
+          color:#1b3c50!important;border-radius:8px!important;font-size:13px!important}
+        .st-key-reun_minuta_form_card textarea {min-height:92px!important}
+        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button {
+          min-height:43px!important;border-radius:8px!important;
+          border:1px solid #ac7c2f!important;color:#fff!important;
+          background:linear-gradient(115deg,#b1843a,#c69a4c)!important;
+          font-size:14px!important;font-weight:800!important}
+        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button p {
+          color:#fff!important;font-size:14px!important;font-weight:800!important}
+        .reun-minuta-ficha {display:grid;
+          grid-template-columns:minmax(0,2.1fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1fr);
+          background:#faf7f0;border:1px solid #e1d0ae;border-left:4px solid #b98b43;
+          border-radius:11px;padding:12px 14px;margin:0 0 14px}
+        .reun-minuta-ficha > div {min-width:0;padding:4px 13px;border-right:1px solid #e5dac6}
         .reun-minuta-ficha > div:last-child {border-right:0}
-        .reun-minuta-ficha small {display:block;font-size:10px;letter-spacing:.7px;
-          font-weight:800;color:#826b4b;margin-bottom:5px}
-        .reun-minuta-ficha strong {display:block;font-size:13px;font-weight:820;
-          color:#19384b;overflow-wrap:anywhere;line-height:1.4}
-        .reun-minuta-chip {display:inline-block;border-radius:999px;padding:5px 9px;
-          font-size:11px!important;font-weight:800;color:#315f77;background:#e7eff4}
-        .reun-minuta-chip.entregada {background:#e0f2e7;color:#1d6948}
-        .reun-minuta-chip.pendiente {background:#fff0d1;color:#835b17}
-        .reun-minuta-chip.sin-registro {background:#edf0f4;color:#5a6b79}
-        .reun-minuta-chip.no-entregada {background:#fbe7e4;color:#9c423f}
-        .reun-minuta-info {display:flex;gap:10px;align-items:flex-start;
-          border-radius:10px;background:#edf4f9;border:1px solid #d6e3ed;
-          padding:12px 14px;font-size:12px;color:#2c5065;line-height:1.5}
-        .reun-minuta-info b {font-size:12px;color:#18384c}
-        .reun-minuta-res-row {display:flex;align-items:center;justify-content:space-between;
-          gap:12px;border-bottom:1px solid #e8ecee;padding:8px 0;
-          font-size:12px;color:#576a75}
+        .reun-minuta-ficha small {display:block;color:#89704a;font-size:10px;
+          letter-spacing:.5px;font-weight:780;margin-bottom:5px}
+        .reun-minuta-ficha strong {display:block;color:#17394b;font-size:14px;
+          line-height:1.34;font-weight:800;overflow-wrap:anywhere}
+        .reun-minuta-chip {display:inline-block;border-radius:20px;padding:5px 10px;
+          font-size:12px!important;font-weight:770;color:#355b70;background:#e7eff3}
+        .reun-minuta-chip.entregada {background:#dff1e7;color:#226849}
+        .reun-minuta-chip.pendiente {background:#ffefd0;color:#885e16}
+        .reun-minuta-chip.sin-registro {background:#edf0f4;color:#5d6c78}
+        .reun-minuta-chip.no-entregada {background:#fbe7e3;color:#9a443b}
+        .reun-minuta-res-grid {display:grid;grid-template-columns:1fr;margin:3px 0 5px}
+        .reun-minuta-res-row {display:flex;justify-content:space-between;gap:12px;
+          border-bottom:1px solid #e8edef;padding:10px 0;color:#607783;
+          font-size:12px;line-height:1.4}
+        .reun-minuta-res-row strong {color:#1e4053;font-weight:790;text-align:right;
+          max-width:62%;overflow-wrap:anywhere}
         .reun-minuta-res-row:last-child {border-bottom:0}
-        .reun-minuta-res-row strong {color:#1d3d50;overflow-wrap:anywhere;text-align:right}
-        .st-key-reun_minuta_historial [data-testid="stDataFrame"] {border-radius:8px;overflow:hidden}
-        .reun-minuta-empty {padding:13px 9px;text-align:center;color:#738592;
-          font-size:13px;background:#f7f9fa;border-radius:8px}
-        @media(max-width:1060px){
+        .reun-minuta-summary-foot {font-size:12px;color:#536e7a;line-height:1.55;
+          padding-top:10px;overflow-wrap:anywhere}
+        .reun-minuta-empty {color:#607988;font-size:13px;text-align:center;
+          padding:14px 12px;background:#f6f8f9;border:1px dashed #d6e0e5;border-radius:9px}
+        .st-key-reun_minuta_historial [data-testid="stDataFrame"] {
+          border:1px solid #e1e8ec!important;border-radius:9px!important;overflow:hidden}
+        @media(max-width:1000px) {
           .reun-minuta-ficha {grid-template-columns:repeat(2,minmax(0,1fr))}
           .reun-minuta-ficha > div:nth-child(2) {border-right:0}
+          .reun-minuta-ficha > div:nth-child(-n+2) {padding-bottom:10px}
         }
-        @media(max-width:650px){
+        @media(max-width:730px) {
+          .reun-minuta-cabecera .tag {display:none}
           .reun-minuta-ficha {grid-template-columns:1fr}
-          .reun-minuta-ficha > div {border-right:0!important;border-bottom:1px solid #eadfc9;padding:8px 0}
+          .reun-minuta-ficha > div {border-right:0;border-bottom:1px solid #eadfc9;padding:9px 8px!important}
           .reun-minuta-ficha > div:last-child {border-bottom:0}
-          .reun-minuta-hero {padding:21px 18px}
-          .reun-minuta-kpi {padding:10px 9px;gap:8px}
+          .st-key-reun_minuta_filtros,.st-key-reun_minuta_form_card,
+          .st-key-reun_minuta_resumen,.st-key-reun_minuta_historial {padding:13px!important}
+          .reun-minuta-kpi {gap:7px;padding:9px 7px}
+          .reun-minuta-kpi .icono {flex-basis:30px;height:30px}
         }
         </style>
-        <div class="reun-minuta-hero">
-          <div class="reun-minuta-eyebrow">SETF · CONTROL DOCUMENTAL</div>
-          <h2>Seguimiento de minutas por reunión</h2>
-          <p>Registra la entrega de una minuta o documenta el motivo y compromiso de su no entrega.</p>
+        <div class="reun-minuta-cabecera">
+          <div><div class="micro">Reuniones / Control documental</div>
+          <h2>Minutas y seguimiento</h2>
+          <p>Registra la entrega, un compromiso pendiente o el motivo de no entrega.</p></div>
+          <span class="tag">SETF · Registro compartido</span>
         </div>
         """, unsafe_allow_html=True)
 
+        # Indicadores originales; cuentan las reuniones que corresponde controlar.
         seguimiento_activo = [r for r in reuniones if r["estado"] != "Cancelada"]
         realizadas_para_control = [r for r in seguimiento_activo if r["estado"] == "Realizada"]
         faltan = sum(_reuniones_etiqueta_minuta(r) == "Sin registrar" for r in realizadas_para_control)
@@ -19034,7 +19241,7 @@ def _modulo_reuniones_setf():
             ("Compromisos vencidos", compromisos_vencidos, "!"),
             ("Reuniones sin registro", faltan, "▦"),
         ]
-        for columna, (etiqueta, cantidad, icono) in zip(st.columns(4, gap="small"), tarjetas):
+        for columna, (etiqueta, cantidad, icono) in zip(st.columns(4, gap="medium"), tarjetas):
             with columna:
                 st.markdown(
                     '<div class="reun-minuta-kpi">'
@@ -19053,13 +19260,13 @@ def _modulo_reuniones_setf():
             st.success("Seguimiento de minuta guardado y registrado en el historial.")
 
         with st.container(key="reun_minuta_filtros"):
-            st.markdown('<div class="reun-minuta-block-title"><span class="icono">⌕</span> Buscar reunión</div>',
+            st.markdown('<div class="reun-minuta-block-title"><span class="icono">⌕</span> Buscar reunión y registrar minuta</div>',
                         unsafe_allow_html=True)
             filtro_col, estado_col = st.columns([1, 1], gap="medium")
             with filtro_col:
                 filtro_minuta = st.selectbox(
-                    "Mostrar minutas", ["Todas", "Sin registrar", "Pendiente de entrega",
-                                       "No entregada", "Entregada"], key="reun_filtro_minuta")
+                    "Estado de la minuta", ["Todas", "Sin registrar", "Pendiente de entrega",
+                                           "No entregada", "Entregada"], key="reun_filtro_minuta")
             with estado_col:
                 filtro_estado_reunion = st.selectbox(
                     "Estado de reunión", ["Todos", *list(_REUNIONES_ESTADOS)],
@@ -19104,37 +19311,45 @@ def _modulo_reuniones_setf():
                 '</div>', unsafe_allow_html=True,
             )
 
-            izquierda, derecha = st.columns([1.65, 1], gap="medium", vertical_alignment="top")
+            # El formulario se conserva como formulario: cambios locales hasta guardar.
+            izquierda, derecha = st.columns([2.05, 1], gap="medium", vertical_alignment="top")
             with izquierda:
                 with st.container(key="reun_minuta_form_card"):
                     st.markdown(
                         '<div class="reun-minuta-block-title"><span class="icono">✎</span>'
-                        ' Registrar entrega o justificar ausencia de minuta</div>'
-                        '<div class="reun-minuta-block-sub">Guarda el enlace de la minuta, '
-                        'el compromiso o el motivo de no entrega.</div>', unsafe_allow_html=True)
+                        ' Registrar minuta</div>'
+                        '<div class="reun-minuta-block-sub">Captura la entrega o el motivo de no entrega. '
+                        'Los campos se guardan únicamente al confirmar.</div>', unsafe_allow_html=True)
                     opciones_minuta = list(_REUNIONES_MINUTAS_ESTADOS)
                     previo = existente.get("estado") or "Sin registrar"
                     with st.form(f"reun_minuta_formulario_{fila_seleccionada}"):
-                        estado_m = st.selectbox("Estado de la minuta *", opciones_minuta,
-                                                index=opciones_minuta.index(previo) if previo in opciones_minuta else 0)
+                        fila_estado, fila_fecha = st.columns([1.15, 1], gap="medium")
+                        with fila_estado:
+                            estado_m = st.selectbox(
+                                "Estado de la minuta *", opciones_minuta,
+                                index=opciones_minuta.index(previo) if previo in opciones_minuta else 0)
+                        with fila_fecha:
+                            fecha_m = st.text_input(
+                                "Fecha compromiso (DD/MM/AAAA)",
+                                value=existente.get("fecha_compromiso", ""),
+                                placeholder="15/12/2026")
                         enlace_m = st.text_input(
                             "Enlace de la minuta (Google Drive u otra URL HTTPS)",
                             value=existente.get("enlace", ""),
                             placeholder="https://drive.google.com/...")
-                        motivo_m = st.text_area(
-                            "Motivo de no entrega o compromiso pendiente",
-                            value=existente.get("motivo", ""),
-                            placeholder="Indica por qué no se entregó o quién se comprometió a entregarla.",
-                            height=83)
-                        fecha_m = st.text_input(
-                            "Fecha compromiso (DD/MM/AAAA, opcional)",
-                            value=existente.get("fecha_compromiso", ""),
-                            placeholder="15/12/2026")
-                        observaciones_m = st.text_area(
-                            "Comentarios y observaciones",
-                            value=existente.get("observaciones", ""),
-                            placeholder="Acuerdos, responsable de la entrega o resguardo de la minuta.",
-                            height=83)
+                        fila_motivo, fila_obs = st.columns(2, gap="medium")
+                        with fila_motivo:
+                            motivo_m = st.text_area(
+                                "Motivo de no entrega o compromiso pendiente",
+                                value=existente.get("motivo", ""),
+                                placeholder="Indica el motivo o quién se comprometió a entregarla.",
+                                height=110)
+                        with fila_obs:
+                            observaciones_m = st.text_area(
+                                "Comentarios y observaciones",
+                                value=existente.get("observaciones", ""),
+                                placeholder="Acuerdos, responsable y resguardo de la minuta.",
+                                height=110)
                         enviar_minuta = st.form_submit_button(
                             "Guardar seguimiento de minuta", type="primary", use_container_width=True)
                     if enviar_minuta:
@@ -19147,17 +19362,10 @@ def _modulo_reuniones_setf():
                             st.error(f"No se pudo guardar el seguimiento: {error}")
 
             with derecha:
-                with st.container(key="reun_minuta_acerca"):
-                    st.markdown('<div class="reun-minuta-block-title"><span class="icono">ⓘ</span>'
-                                ' Acerca del seguimiento</div>', unsafe_allow_html=True)
-                    st.markdown(
-                        '<div class="reun-minuta-info">Esta sección permite registrar '
-                        'la minuta entregada o justificar su ausencia; no modifica '
-                        'el catálogo institucional de minutas.</div>',
-                        unsafe_allow_html=True)
                 with st.container(key="reun_minuta_resumen"):
-                    st.markdown('<div class="reun-minuta-block-title"><span class="icono">▤</span>'
-                                ' Resumen de seguimiento</div>', unsafe_allow_html=True)
+                    st.markdown(
+                        '<div class="reun-minuta-block-title"><span class="icono">▤</span>'
+                        ' Estado actual</div>', unsafe_allow_html=True)
                     raw = existente.get("raw") or []
                     registrado_por = (raw[8] if len(raw) > 8 and raw[8]
                                      else raw[6] if len(raw) > 6 and raw[6] else "Sin registrar")
@@ -19171,36 +19379,53 @@ def _modulo_reuniones_setf():
                     ]
                     if existente.get("fecha_compromiso"):
                         filas_resumen.append(("Fecha compromiso", existente["fecha_compromiso"]))
-                    st.markdown("".join(
-                        '<div class="reun-minuta-res-row">'
-                        f'<span>{html.escape(str(k))}</span>'
-                        f'<strong>{html.escape(str(v))}</strong></div>'
-                        for k, v in filas_resumen
-                    ), unsafe_allow_html=True)
+                    st.markdown(
+                        '<div class="reun-minuta-res-grid">' + "".join(
+                            '<div class="reun-minuta-res-row">'
+                            f'<span>{html.escape(str(k))}</span>'
+                            f'<strong>{html.escape(str(v))}</strong></div>'
+                            for k, v in filas_resumen
+                        ) + '</div>', unsafe_allow_html=True)
                     if existente.get("enlace"):
                         st.link_button("Abrir minuta registrada ↗", existente["enlace"],
                                        use_container_width=True)
                     if existente.get("motivo"):
-                        st.caption("Compromiso o motivo: " + existente["motivo"])
+                        st.markdown('<div class="reun-minuta-summary-foot"><b>Motivo / Compromiso:</b> '
+                                    + html.escape(str(existente["motivo"])) + '</div>',
+                                    unsafe_allow_html=True)
 
             with st.container(key="reun_minuta_historial"):
                 st.markdown(
                     '<div class="reun-minuta-block-title"><span class="icono">▤</span>'
                     ' Historial de seguimientos</div>', unsafe_allow_html=True)
-                st.caption("Registro actual de la reunión. Los cambios anteriores se consultan solo cuando los necesites.")
+                st.markdown(
+                    '<div class="reun-minuta-block-sub">Registros de esta reunión y acceso a la minuta. '
+                    'El detalle anterior se consulta bajo demanda.</div>',
+                    unsafe_allow_html=True)
                 datos_guardados = existente.get("raw")
                 if datos_guardados:
                     st.dataframe(pd.DataFrame([{
                         "Fecha de registro": str(fecha_registro).replace("T", " ")[:16] or "—",
                         "Estado de la minuta": etiqueta,
-                        "Enlace": existente.get("enlace") or "—",
+                        "Abrir minuta": existente.get("enlace") or None,
                         "Motivo / Compromiso": existente.get("motivo") or "—",
                         "Comentarios": existente.get("observaciones") or "—",
                         "Responsable": registrado_por,
-                    }]), hide_index=True, use_container_width=True)
+                    }]), hide_index=True, use_container_width=True, height=118,
+                    column_config={
+                        "Fecha de registro": st.column_config.TextColumn("Fecha", width="small"),
+                        "Estado de la minuta": st.column_config.TextColumn("Estado", width="medium"),
+                        "Abrir minuta": st.column_config.LinkColumn(
+                            "Documento", display_text="Abrir minuta ↗", width="medium"),
+                        "Motivo / Compromiso": st.column_config.TextColumn("Motivo / compromiso", width="large"),
+                        "Comentarios": st.column_config.TextColumn("Comentarios", width="large"),
+                        "Responsable": st.column_config.TextColumn("Registrado por", width="medium"),
+                    })
                 else:
                     st.markdown('<div class="reun-minuta-empty">'
-                                'Aún no hay registros de seguimiento para esta reunión.</div>', unsafe_allow_html=True)
+                                'Aún no hay registros de seguimiento para esta reunión.</div>',
+                                unsafe_allow_html=True)
+                # Se mantiene bajo demanda para no consultar el historial de Sheets en cada render.
                 if st.checkbox("Consultar modificaciones anteriores", key="reun_minuta_ver_historial"):
                     try:
                         movimientos = _reuniones_historial(libro, limite=120)
