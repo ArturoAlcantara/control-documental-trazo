@@ -9248,12 +9248,16 @@ def _avances_setf_fila_actual(identificador):
     if not _re.fullmatch(r"[0-9a-f]{32}", identificador):
         raise ValueError("La actividad no tiene un identificador válido.")
     hoja = _avances_setf_hoja()
-    ids = hoja.col_values(1)  # Lectura fresca al modificar, no caché de pantalla.
-    coincidencias = [i + 1 for i, valor in enumerate(ids) if valor == identificador]
+    # Una sola consulta a Sheets, en vez de col_values() y row_values()
+    # consecutivas. Se usa una lectura fresca para validar la versión real
+    # del expediente antes de modificarlo (no confiar en la caché de UI).
+    filas = hoja.get("A2:O")
+    coincidencias = [i + 2 for i, valores in enumerate(filas)
+                     if valores and str(valores[0]).strip() == identificador]
     if len(coincidencias) != 1:
         raise ValueError("La actividad no existe o el ID está duplicado. Actualiza la agenda.")
     fila = coincidencias[0]
-    actual = hoja.row_values(fila)
+    actual = list(filas[fila - 2])
     if len(actual) > 14 and str(actual[14] or "").strip():
         raise ValueError("Esta actividad ya fue eliminada. Actualiza la agenda.")
     return hoja, fila, actual
@@ -9473,6 +9477,216 @@ def _avances_setf_tarjeta_grafica(tarea, resaltada=False):
         f'{descripcion_html}'
         f'</div></article>'
     )
+
+
+
+@st.fragment
+def _avances_setf_checklist_interactivo(tareas, editor, colores_actividad):
+    """Fragmento liviano: ediciones y filtros sin regenerar toda la aplicación.
+
+    Únicamente después de guardar en Sheets se solicita recarga completa para
+    actualizar los contadores y gráficas. No cambia permisos ni datos persistidos.
+    """
+    # Checklist en ancho completo: listado compacto y una sola acción de edición
+    # por actividad. Una modificación actualiza también su gráfica individual.
+    with st.container(key="setf_avances_v152_checklist"):
+        st.markdown('<div class="setf-av152-titulo"><span class="setf-av152-icon">☷</span>'
+                    'Checklist de actividades</div>'
+                    '<div class="setf-av152-sub">Consulta, filtra y actualiza el progreso de las tareas de la mesa.</div>',
+                    unsafe_allow_html=True)
+        busca_col, estado_col = st.columns([2, 1], gap="medium")
+        with busca_col:
+            buscar = st.text_input("Buscar actividad", placeholder="Actividad, responsable o palabra clave...",
+                                   key="setf_avances_buscar")
+        with estado_col:
+            estado_filtro = st.selectbox("Filtrar por estatus", ["Todas", *_ESTADOS_AVANCES_SETF],
+                                         key="setf_avances_filtro_estado")
+        termino = normalizar_texto(buscar.strip())
+        filtradas = []
+        for tarea in tareas:
+            estado = _avances_setf_estado_visual(tarea)
+            if estado_filtro != "Todas" and estado != estado_filtro:
+                continue
+            contenido = " ".join(str(tarea.get(c) or "") for c in
+                                ("Titulo", "Descripcion", "Responsable"))
+            if termino and termino not in normalizar_texto(contenido):
+                continue
+            filtradas.append(tarea)
+        filtradas.sort(key=lambda t: (
+            _avances_setf_estado_visual(t) == "Completado",
+            str(t.get("Fecha objetivo") or "9999-12-31"),
+            str(t.get("Creado en") or "")))
+        if not filtradas:
+            st.markdown('<div class="setf-av152-vacio">No hay actividades que coincidan '
+                        'con estos filtros.</div>', unsafe_allow_html=True)
+        else:
+            llave_lista = "setf_avances_v15_pagina_lista"
+            pagina, paginas, inicio, fin = _avances_setf_paginacion(
+                len(filtradas), st.session_state.get(llave_lista, 1), 5)
+            if paginas > 1:
+                llave_selector = f"{llave_lista}_v152"
+                if st.session_state.get(llave_selector) not in range(1, paginas + 1):
+                    st.session_state[llave_selector] = pagina
+                pagina = st.selectbox("Página del checklist", list(range(1, paginas + 1)),
+                                      index=pagina - 1, key=llave_selector,
+                                      format_func=lambda p: f"Página {p} de {paginas}")
+                _, _, inicio, fin = _avances_setf_paginacion(len(filtradas), pagina, 5)
+            st.session_state[llave_lista] = pagina
+            st.markdown('<div class="setf-av152-tabla-cabecera">'
+                        '<span>Actividad / pendiente</span><span>Responsable / fecha</span>'
+                        '<span>Avance</span><span>Actualizar</span></div>',
+                        unsafe_allow_html=True)
+            for tarea in filtradas[inicio:fin]:
+                ident = str(tarea.get("Id") or "")
+                nombre = html.escape(str(tarea.get("Titulo") or "Sin título"))
+                encargado = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
+                fecha = html.escape(_avances_setf_fecha_legible(tarea.get("Fecha objetivo")))
+                prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
+                descripcion = html.escape(_avances_setf_resumen_notas(tarea.get("Descripcion")))
+                porcentaje = _avances_setf_porcentaje_registrado(tarea)
+                porcentaje_seguro = porcentaje if porcentaje is not None else 0
+                estado = _avances_setf_estado_visual(tarea)
+                clase = ("completada" if estado == "Completado" else
+                         "proceso" if estado == "En proceso" else "pendiente")
+                color = colores_actividad.get(ident, _avances_setf_color_actividad(tarea))
+                fecha_cierre_raw = str(tarea.get("Completado en") or "").strip()
+                if estado == "Completado":
+                    fecha_cierre = (_avances_setf_fecha_hora_legible(fecha_cierre_raw)
+                                    if fecha_cierre_raw else "Sin fecha histórica registrada")
+                    texto_cierre = (f"✓ Completada el {fecha_cierre}" if fecha_cierre_raw
+                                    else f"✓ Completada · {fecha_cierre}")
+                else:
+                    texto_cierre = ""
+                with st.container(key=f"setf_avances_v152_fila_{ident}"):
+                    c_tarea, c_encargado, c_progreso, c_accion = st.columns(
+                        [2.1, 1.2, 1.0, 1.05], gap="small", vertical_alignment="center")
+                    with c_tarea:
+                        st.markdown(
+                            f'<div class="setf-av152-tarea">'
+                            f'{"☑" if estado == "Completado" else "☐"} {nombre}</div>'
+                            + (f'<div class="setf-av152-meta">{descripcion}</div>' if descripcion else "")
+                            + f'<div class="setf-av152-meta">Prioridad: {prioridad} · '
+                            f'<span class="setf-av152-chip {clase}">{html.escape(estado)}</span></div>'
+                            + (f'<div class="setf-av152-completado">{html.escape(texto_cierre)}'
+                               f'</div>' if texto_cierre else ""),
+                            unsafe_allow_html=True)
+                    with c_encargado:
+                        st.markdown(f'<div class="setf-av152-meta">◉ {encargado}</div>'
+                                    f'<div class="setf-av152-meta">▦ {fecha}</div>', unsafe_allow_html=True)
+                    with c_progreso:
+                        st.markdown(f'<div class="setf-av152-pct">'
+                                    f'{str(porcentaje) + "%" if porcentaje is not None else "Sin dato"}'
+                                    f'</div><div class="setf-av152-progreso" style="--color-actividad:{color}">'
+                                    f'<span style="width:{porcentaje_seguro}%"></span></div>',
+                                    unsafe_allow_html=True)
+                    with c_accion:
+                        if editor:
+                            with st.popover("Editar / eliminar", use_container_width=True):
+                                if st.button("✎ Editar tarea", key=f"av_ed_{ident}",
+                                             use_container_width=True):
+                                    st.session_state["setf_avances_id_edicion"] = ident
+                                    st.session_state.pop("setf_avances_id_baja", None)
+                                    st.rerun(scope="fragment")
+                                if st.button("🗑 Eliminar", key=f"av_baja_{ident}",
+                                             use_container_width=True):
+                                    st.session_state["setf_avances_id_baja"] = ident
+                                    st.session_state.pop("setf_avances_id_edicion", None)
+                                    st.rerun(scope="fragment")
+                        else:
+                            st.caption("Consulta")
+
+            # Un editor por vez: evita cinco formularios y reduce el trabajo
+            # de Streamlit. Se conserva el texto original en la misma hoja.
+            id_edicion = st.session_state.get("setf_avances_id_edicion")
+            seleccion_edicion = next((t for t in tareas if t.get("Id") == id_edicion), None)
+            if editor and seleccion_edicion is not None:
+                with st.container(key="setf_avances_panel_edicion"):
+                    st.markdown("#### ✎ Editar actividad")
+                    st.caption("Actualiza los datos o agrega notas sin perder las anteriores.")
+                    with st.form(f"setf_avances_edicion_form_{id_edicion}"):
+                        titulo_edit = st.text_input(
+                            "Actividad o pendiente", value=str(seleccion_edicion.get("Titulo") or ""),
+                            max_chars=180)
+                        col_resp_edit, col_fecha_edit = st.columns(2, gap="small")
+                        with col_resp_edit:
+                            encargado_edit = st.text_input(
+                                "Encargado", value=str(seleccion_edicion.get("Responsable") or ""),
+                                max_chars=120)
+                        with col_fecha_edit:
+                            fecha_edit = st.date_input(
+                                "Fecha compromiso", value=_avances_setf_fecha_input(
+                                    seleccion_edicion.get("Fecha objetivo")), format="DD/MM/YYYY")
+                        col_prior_edit, col_avance_edit = st.columns(2, gap="small")
+                        with col_prior_edit:
+                            prio_actual = str(seleccion_edicion.get("Prioridad") or "Normal")
+                            prioridades = ("Normal", "Alta", "Urgente")
+                            prio_edit = st.selectbox("Prioridad", prioridades,
+                                                     index=prioridades.index(prio_actual)
+                                                     if prio_actual in prioridades else 0)
+                        with col_avance_edit:
+                            porcentaje_actual = _avances_setf_porcentaje_registrado(seleccion_edicion)
+                            pct_edit = st.number_input(
+                                "Avance (%)", min_value=0, max_value=100,
+                                value=porcentaje_actual if porcentaje_actual is not None else 0,
+                                step=1)
+                        descripcion_edit = st.text_area(
+                            "Comentarios / notas existentes (editables)",
+                            value=str(seleccion_edicion.get("Descripcion") or ""),
+                            height=120, max_chars=12000,
+                            help="Puedes corregir las notas anteriores directamente.")
+                        nueva_nota = st.text_area(
+                            "Agregar una nota nueva (opcional)", height=75,
+                            max_chars=600,
+                            placeholder="Ej. Se confirmó la entrega; falta el visto bueno.",
+                            help="Se añadirá al final con fecha y usuario, sin borrar las notas anteriores.")
+                        guardar_edicion = st.form_submit_button(
+                            "Guardar cambios", use_container_width=True)
+                    col_cancelar, _ = st.columns([1, 3], gap="small")
+                    with col_cancelar:
+                        cancelar_edicion = st.button("Cancelar edición", key="setf_avances_cancelar_edicion")
+                    if guardar_edicion:
+                        try:
+                            _avances_setf_editar(
+                                id_edicion, titulo_edit, descripcion_edit, encargado_edit,
+                                fecha_edit, prio_edit, pct_edit, nueva_nota,
+                            )
+                            st.session_state.pop("setf_avances_id_edicion", None)
+                            st.session_state["setf_avances_mensaje"] = "Actividad y notas actualizadas."
+                            st.rerun()
+                        except Exception as error:
+                            st.error("No se pudieron guardar los cambios: " + str(error))
+                    if cancelar_edicion:
+                        st.session_state.pop("setf_avances_id_edicion", None)
+                        st.rerun(scope="fragment")
+
+            # Eliminación rápida con confirmación: nunca borra físicamente la
+            # fila de Sheets y protege contra clics accidentales.
+            id_baja = st.session_state.get("setf_avances_id_baja")
+            seleccion_baja = next((t for t in tareas if t.get("Id") == id_baja), None)
+            if editor and seleccion_baja is not None:
+                with st.container(key="setf_avances_panel_baja"):
+                    titulo_baja = str(seleccion_baja.get("Titulo") or "esta actividad")
+                    st.warning(f"¿Eliminar «{titulo_baja}» de la agenda? Ya no aparecerá "
+                               "en el checklist ni en las gráficas.")
+                    col_si, col_no = st.columns([1, 1], gap="small")
+                    with col_si:
+                        confirmar = st.button("Sí, eliminar", key="setf_avances_confirmar_baja",
+                                              use_container_width=True)
+                    with col_no:
+                        cancelar = st.button("Cancelar", key="setf_avances_cancelar_baja",
+                                             use_container_width=True)
+                    if confirmar:
+                        try:
+                            _avances_setf_eliminar(id_baja)
+                            st.session_state.pop("setf_avances_id_baja", None)
+                            st.session_state["setf_avances_mensaje"] = "Actividad eliminada de la agenda."
+                            st.rerun()
+                        except Exception as error:
+                            st.error("No se pudo eliminar la actividad: " + str(error))
+                    if cancelar:
+                        st.session_state.pop("setf_avances_id_baja", None)
+                        st.rerun(scope="fragment")
+            st.caption(f"Mostrando {inicio+1}–{fin} de {len(filtradas)} actividades.")
 
 
 def _setf_vista_avances():
@@ -9792,206 +10006,9 @@ def _setf_vista_avances():
                                 st.session_state[llave] = pagina_g + 1
                                 st.rerun()
 
-    # Checklist en ancho completo: listado compacto y una sola acción de edición
-    # por actividad. Una modificación actualiza también su gráfica individual.
-    with st.container(key="setf_avances_v152_checklist"):
-        st.markdown('<div class="setf-av152-titulo"><span class="setf-av152-icon">☷</span>'
-                    'Checklist de actividades</div>'
-                    '<div class="setf-av152-sub">Consulta, filtra y actualiza el progreso de las tareas de la mesa.</div>',
-                    unsafe_allow_html=True)
-        busca_col, estado_col = st.columns([2, 1], gap="medium")
-        with busca_col:
-            buscar = st.text_input("Buscar actividad", placeholder="Actividad, responsable o palabra clave...",
-                                   key="setf_avances_buscar")
-        with estado_col:
-            estado_filtro = st.selectbox("Filtrar por estatus", ["Todas", *_ESTADOS_AVANCES_SETF],
-                                         key="setf_avances_filtro_estado")
-        termino = normalizar_texto(buscar.strip())
-        filtradas = []
-        for tarea in tareas:
-            estado = _avances_setf_estado_visual(tarea)
-            if estado_filtro != "Todas" and estado != estado_filtro:
-                continue
-            contenido = " ".join(str(tarea.get(c) or "") for c in
-                                ("Titulo", "Descripcion", "Responsable"))
-            if termino and termino not in normalizar_texto(contenido):
-                continue
-            filtradas.append(tarea)
-        filtradas.sort(key=lambda t: (
-            _avances_setf_estado_visual(t) == "Completado",
-            str(t.get("Fecha objetivo") or "9999-12-31"),
-            str(t.get("Creado en") or "")))
-        if not filtradas:
-            st.markdown('<div class="setf-av152-vacio">No hay actividades que coincidan '
-                        'con estos filtros.</div>', unsafe_allow_html=True)
-        else:
-            llave_lista = "setf_avances_v15_pagina_lista"
-            pagina, paginas, inicio, fin = _avances_setf_paginacion(
-                len(filtradas), st.session_state.get(llave_lista, 1), 5)
-            if paginas > 1:
-                llave_selector = f"{llave_lista}_v152"
-                if st.session_state.get(llave_selector) not in range(1, paginas + 1):
-                    st.session_state[llave_selector] = pagina
-                pagina = st.selectbox("Página del checklist", list(range(1, paginas + 1)),
-                                      index=pagina - 1, key=llave_selector,
-                                      format_func=lambda p: f"Página {p} de {paginas}")
-                _, _, inicio, fin = _avances_setf_paginacion(len(filtradas), pagina, 5)
-            st.session_state[llave_lista] = pagina
-            st.markdown('<div class="setf-av152-tabla-cabecera">'
-                        '<span>Actividad / pendiente</span><span>Responsable / fecha</span>'
-                        '<span>Avance</span><span>Actualizar</span></div>',
-                        unsafe_allow_html=True)
-            for tarea in filtradas[inicio:fin]:
-                ident = str(tarea.get("Id") or "")
-                nombre = html.escape(str(tarea.get("Titulo") or "Sin título"))
-                encargado = html.escape(str(tarea.get("Responsable") or "Sin asignar"))
-                fecha = html.escape(_avances_setf_fecha_legible(tarea.get("Fecha objetivo")))
-                prioridad = html.escape(str(tarea.get("Prioridad") or "Normal"))
-                descripcion = html.escape(_avances_setf_resumen_notas(tarea.get("Descripcion")))
-                porcentaje = _avances_setf_porcentaje_registrado(tarea)
-                porcentaje_seguro = porcentaje if porcentaje is not None else 0
-                estado = _avances_setf_estado_visual(tarea)
-                clase = ("completada" if estado == "Completado" else
-                         "proceso" if estado == "En proceso" else "pendiente")
-                color = colores_actividad.get(ident, _avances_setf_color_actividad(tarea))
-                fecha_cierre_raw = str(tarea.get("Completado en") or "").strip()
-                if estado == "Completado":
-                    fecha_cierre = (_avances_setf_fecha_hora_legible(fecha_cierre_raw)
-                                    if fecha_cierre_raw else "Sin fecha histórica registrada")
-                    texto_cierre = (f"✓ Completada el {fecha_cierre}" if fecha_cierre_raw
-                                    else f"✓ Completada · {fecha_cierre}")
-                else:
-                    texto_cierre = ""
-                with st.container(key=f"setf_avances_v152_fila_{ident}"):
-                    c_tarea, c_encargado, c_progreso, c_accion = st.columns(
-                        [2.1, 1.2, 1.0, 1.05], gap="small", vertical_alignment="center")
-                    with c_tarea:
-                        st.markdown(
-                            f'<div class="setf-av152-tarea">'
-                            f'{"☑" if estado == "Completado" else "☐"} {nombre}</div>'
-                            + (f'<div class="setf-av152-meta">{descripcion}</div>' if descripcion else "")
-                            + f'<div class="setf-av152-meta">Prioridad: {prioridad} · '
-                            f'<span class="setf-av152-chip {clase}">{html.escape(estado)}</span></div>'
-                            + (f'<div class="setf-av152-completado">{html.escape(texto_cierre)}'
-                               f'</div>' if texto_cierre else ""),
-                            unsafe_allow_html=True)
-                    with c_encargado:
-                        st.markdown(f'<div class="setf-av152-meta">◉ {encargado}</div>'
-                                    f'<div class="setf-av152-meta">▦ {fecha}</div>', unsafe_allow_html=True)
-                    with c_progreso:
-                        st.markdown(f'<div class="setf-av152-pct">'
-                                    f'{str(porcentaje) + "%" if porcentaje is not None else "Sin dato"}'
-                                    f'</div><div class="setf-av152-progreso" style="--color-actividad:{color}">'
-                                    f'<span style="width:{porcentaje_seguro}%"></span></div>',
-                                    unsafe_allow_html=True)
-                    with c_accion:
-                        if editor:
-                            with st.popover("Editar / eliminar", use_container_width=True):
-                                if st.button("✎ Editar tarea", key=f"av_ed_{ident}",
-                                             use_container_width=True):
-                                    st.session_state["setf_avances_id_edicion"] = ident
-                                    st.session_state.pop("setf_avances_id_baja", None)
-                                    st.rerun()
-                                if st.button("🗑 Eliminar", key=f"av_baja_{ident}",
-                                             use_container_width=True):
-                                    st.session_state["setf_avances_id_baja"] = ident
-                                    st.session_state.pop("setf_avances_id_edicion", None)
-                                    st.rerun()
-                        else:
-                            st.caption("Consulta")
-
-            # Un editor por vez: evita cinco formularios y reduce el trabajo
-            # de Streamlit. Se conserva el texto original en la misma hoja.
-            id_edicion = st.session_state.get("setf_avances_id_edicion")
-            seleccion_edicion = next((t for t in tareas if t.get("Id") == id_edicion), None)
-            if editor and seleccion_edicion is not None:
-                with st.container(key="setf_avances_panel_edicion"):
-                    st.markdown("#### ✎ Editar actividad")
-                    st.caption("Actualiza los datos o agrega notas sin perder las anteriores.")
-                    with st.form(f"setf_avances_edicion_form_{id_edicion}"):
-                        titulo_edit = st.text_input(
-                            "Actividad o pendiente", value=str(seleccion_edicion.get("Titulo") or ""),
-                            max_chars=180)
-                        col_resp_edit, col_fecha_edit = st.columns(2, gap="small")
-                        with col_resp_edit:
-                            encargado_edit = st.text_input(
-                                "Encargado", value=str(seleccion_edicion.get("Responsable") or ""),
-                                max_chars=120)
-                        with col_fecha_edit:
-                            fecha_edit = st.date_input(
-                                "Fecha compromiso", value=_avances_setf_fecha_input(
-                                    seleccion_edicion.get("Fecha objetivo")), format="DD/MM/YYYY")
-                        col_prior_edit, col_avance_edit = st.columns(2, gap="small")
-                        with col_prior_edit:
-                            prio_actual = str(seleccion_edicion.get("Prioridad") or "Normal")
-                            prioridades = ("Normal", "Alta", "Urgente")
-                            prio_edit = st.selectbox("Prioridad", prioridades,
-                                                     index=prioridades.index(prio_actual)
-                                                     if prio_actual in prioridades else 0)
-                        with col_avance_edit:
-                            porcentaje_actual = _avances_setf_porcentaje_registrado(seleccion_edicion)
-                            pct_edit = st.number_input(
-                                "Avance (%)", min_value=0, max_value=100,
-                                value=porcentaje_actual if porcentaje_actual is not None else 0,
-                                step=1)
-                        descripcion_edit = st.text_area(
-                            "Comentarios / notas existentes (editables)",
-                            value=str(seleccion_edicion.get("Descripcion") or ""),
-                            height=120, max_chars=12000,
-                            help="Puedes corregir las notas anteriores directamente.")
-                        nueva_nota = st.text_area(
-                            "Agregar una nota nueva (opcional)", height=75,
-                            max_chars=600,
-                            placeholder="Ej. Se confirmó la entrega; falta el visto bueno.",
-                            help="Se añadirá al final con fecha y usuario, sin borrar las notas anteriores.")
-                        guardar_edicion = st.form_submit_button(
-                            "Guardar cambios", use_container_width=True)
-                    col_cancelar, _ = st.columns([1, 3], gap="small")
-                    with col_cancelar:
-                        cancelar_edicion = st.button("Cancelar edición", key="setf_avances_cancelar_edicion")
-                    if guardar_edicion:
-                        try:
-                            _avances_setf_editar(
-                                id_edicion, titulo_edit, descripcion_edit, encargado_edit,
-                                fecha_edit, prio_edit, pct_edit, nueva_nota,
-                            )
-                            st.session_state.pop("setf_avances_id_edicion", None)
-                            st.session_state["setf_avances_mensaje"] = "Actividad y notas actualizadas."
-                            st.rerun()
-                        except Exception as error:
-                            st.error("No se pudieron guardar los cambios: " + str(error))
-                    if cancelar_edicion:
-                        st.session_state.pop("setf_avances_id_edicion", None)
-                        st.rerun()
-
-            # Eliminación rápida con confirmación: nunca borra físicamente la
-            # fila de Sheets y protege contra clics accidentales.
-            id_baja = st.session_state.get("setf_avances_id_baja")
-            seleccion_baja = next((t for t in tareas if t.get("Id") == id_baja), None)
-            if editor and seleccion_baja is not None:
-                with st.container(key="setf_avances_panel_baja"):
-                    titulo_baja = str(seleccion_baja.get("Titulo") or "esta actividad")
-                    st.warning(f"¿Eliminar «{titulo_baja}» de la agenda? Ya no aparecerá "
-                               "en el checklist ni en las gráficas.")
-                    col_si, col_no = st.columns([1, 1], gap="small")
-                    with col_si:
-                        confirmar = st.button("Sí, eliminar", key="setf_avances_confirmar_baja",
-                                              use_container_width=True)
-                    with col_no:
-                        cancelar = st.button("Cancelar", key="setf_avances_cancelar_baja",
-                                             use_container_width=True)
-                    if confirmar:
-                        try:
-                            _avances_setf_eliminar(id_baja)
-                            st.session_state.pop("setf_avances_id_baja", None)
-                            st.session_state["setf_avances_mensaje"] = "Actividad eliminada de la agenda."
-                            st.rerun()
-                        except Exception as error:
-                            st.error("No se pudo eliminar la actividad: " + str(error))
-                    if cancelar:
-                        st.session_state.pop("setf_avances_id_baja", None)
-                        st.rerun()
-            st.caption(f"Mostrando {inicio+1}–{fin} de {len(filtradas)} actividades.")
+    # El editor, los filtros y el checklist se actualizan aislados del resto.
+    # Evita recalcular las gráficas y otras secciones al abrir/cerrar edición.
+    _avances_setf_checklist_interactivo(tareas, editor, colores_actividad)
 
 def mostrar_mis_pendientes():
     """Acceso rápido a los oficios activos, respetando los permisos existentes."""
@@ -18898,10 +18915,108 @@ def _modulo_reuniones_setf():
                 st.caption("Selecciona una reunión de la lista para revisar sus datos antes de editarla.")
 
     with pestana_seguimiento:
-        st.markdown('<div class="setf-reun-seccion">Seguimiento de minutas por reunión</div>',
-                    unsafe_allow_html=True)
-        st.caption("Cada reunión realizada debe contar con su minuta o con una explicación "
-                   "registrada de por qué no se entregó. Esta sección no altera el catálogo de minutas existente.")
+        # V15.6: rediseño exclusivamente visual del seguimiento de minutas.
+        # Reutiliza los datos de reuniones ya cargados; no altera su escritura,
+        # su hoja de Sheets, sus validaciones ni la bitácora existente.
+        st.markdown("""
+        <style>
+        .reun-minuta-hero {position:relative;overflow:hidden;isolation:isolate;
+          background:linear-gradient(106deg,#0d263b 0%,#13405a 72%,#164b62 100%);
+          border-left:5px solid #c69849;border-radius:15px;padding:24px 29px;
+          color:#fff;margin:9px 0 17px;box-shadow:0 9px 24px rgba(19,46,61,.13)}
+        .reun-minuta-hero:after {content:"";position:absolute;right:-32px;top:-35px;
+          width:270px;height:220px;border:1px solid rgba(226,194,137,.24);
+          transform:skew(-27deg) rotate(-12deg);box-shadow:-26px 23px 0 -23px #bf995b,
+          -67px 60px 0 -64px rgba(226,194,137,.5);pointer-events:none}
+        .reun-minuta-eyebrow {font-size:10px;letter-spacing:2px;color:#e0ba78;
+          font-weight:850;margin-bottom:7px}
+        .reun-minuta-hero h2 {font-size:clamp(22px,2.25vw,32px)!important;line-height:1.16;
+          font-weight:850;color:#fff!important;margin:3px 0 8px!important;letter-spacing:-.5px}
+        .reun-minuta-hero p {color:#dbe5eb!important;font-size:13px;line-height:1.4;margin:0!important;
+          max-width:770px;position:relative;z-index:2}
+        .reun-minuta-kpi {display:flex;align-items:center;gap:13px;min-height:92px;
+          border:1px solid #dfe5e9;border-bottom:3px solid #c69c58;
+          border-radius:12px;padding:13px 16px;background:rgba(255,255,255,.98);
+          box-shadow:0 5px 15px rgba(24,49,61,.07);margin-bottom:12px}
+        .reun-minuta-kpi .icono {height:43px;min-width:43px;display:flex;
+          align-items:center;justify-content:center;border-radius:10px;background:#faf2e4;
+          color:#a97d36;font-size:22px;font-weight:750}
+        .reun-minuta-kpi .etiqueta {font-size:12px;font-weight:730;color:#445d6a;line-height:1.3}
+        .reun-minuta-kpi strong {display:block;color:#142f42;font-size:28px;line-height:1.15;
+          font-weight:850;margin-top:2px;font-variant-numeric:tabular-nums}
+        .reun-minuta-block-title {display:flex;align-items:center;gap:10px;
+          font-weight:850;font-size:16px;color:#193849;margin:0 0 6px}
+        .reun-minuta-block-title .icono {font-size:19px;color:#bc8c3d}
+        .reun-minuta-block-sub {color:#6a7b85;font-size:12px;margin:0 0 12px}
+        .st-key-reun_minuta_filtros, .st-key-reun_minuta_form_card,
+        .st-key-reun_minuta_acerca, .st-key-reun_minuta_resumen,
+        .st-key-reun_minuta_historial {background:rgba(255,255,255,.98)!important;
+          border:1px solid #dfe5e8!important;border-radius:14px!important;
+          padding:17px 19px!important;
+          box-shadow:0 6px 17px rgba(22,49,63,.065)!important;
+          margin:0 0 16px!important;min-width:0!important}
+        .st-key-reun_minuta_form_card {border-left:3px solid #c59a52!important}
+        .st-key-reun_minuta_filtros {padding:15px 19px 9px!important}
+        .st-key-reun_minuta_filtros [data-testid="stHorizontalBlock"] {align-items:end!important}
+        .st-key-reun_minuta_filtros [data-testid="stWidgetLabel"] p,
+        .st-key-reun_minuta_form_card [data-testid="stWidgetLabel"] p {
+          font-weight:730!important;font-size:12px!important;color:#2b4657!important}
+        .st-key-reun_minuta_form_card [data-testid="stForm"] {background:transparent!important;
+          border:none!important;padding:0!important}
+        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button {background:
+          linear-gradient(115deg,#ad7a19,#d5aa58)!important;color:#fff!important;
+          border:1px solid #c49647!important;border-radius:9px!important;
+          min-height:43px!important;font-weight:850!important}
+        .st-key-reun_minuta_form_card [data-testid="stFormSubmitButton"] button p {color:#fff!important;
+          font-weight:850!important}
+        .st-key-reun_minuta_form_card [data-testid="stTextArea"] textarea {min-height:70px!important}
+        .reun-minuta-ficha {display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));
+          background:#fffaf2;border:1px solid #d9bf87;border-left:4px solid #bd8e45;
+          border-radius:12px;padding:15px 19px;gap:10px;margin:2px 0 17px;
+          box-shadow:0 3px 12px rgba(24,47,58,.045)}
+        .reun-minuta-ficha > div {min-width:0;padding:1px 9px;border-right:1px solid #eadfc9}
+        .reun-minuta-ficha > div:last-child {border-right:0}
+        .reun-minuta-ficha small {display:block;font-size:10px;letter-spacing:.7px;
+          font-weight:800;color:#826b4b;margin-bottom:5px}
+        .reun-minuta-ficha strong {display:block;font-size:13px;font-weight:820;
+          color:#19384b;overflow-wrap:anywhere;line-height:1.4}
+        .reun-minuta-chip {display:inline-block;border-radius:999px;padding:5px 9px;
+          font-size:11px!important;font-weight:800;color:#315f77;background:#e7eff4}
+        .reun-minuta-chip.entregada {background:#e0f2e7;color:#1d6948}
+        .reun-minuta-chip.pendiente {background:#fff0d1;color:#835b17}
+        .reun-minuta-chip.sin-registro {background:#edf0f4;color:#5a6b79}
+        .reun-minuta-chip.no-entregada {background:#fbe7e4;color:#9c423f}
+        .reun-minuta-info {display:flex;gap:10px;align-items:flex-start;
+          border-radius:10px;background:#edf4f9;border:1px solid #d6e3ed;
+          padding:12px 14px;font-size:12px;color:#2c5065;line-height:1.5}
+        .reun-minuta-info b {font-size:12px;color:#18384c}
+        .reun-minuta-res-row {display:flex;align-items:center;justify-content:space-between;
+          gap:12px;border-bottom:1px solid #e8ecee;padding:8px 0;
+          font-size:12px;color:#576a75}
+        .reun-minuta-res-row:last-child {border-bottom:0}
+        .reun-minuta-res-row strong {color:#1d3d50;overflow-wrap:anywhere;text-align:right}
+        .st-key-reun_minuta_historial [data-testid="stDataFrame"] {border-radius:8px;overflow:hidden}
+        .reun-minuta-empty {padding:13px 9px;text-align:center;color:#738592;
+          font-size:13px;background:#f7f9fa;border-radius:8px}
+        @media(max-width:1060px){
+          .reun-minuta-ficha {grid-template-columns:repeat(2,minmax(0,1fr))}
+          .reun-minuta-ficha > div:nth-child(2) {border-right:0}
+        }
+        @media(max-width:650px){
+          .reun-minuta-ficha {grid-template-columns:1fr}
+          .reun-minuta-ficha > div {border-right:0!important;border-bottom:1px solid #eadfc9;padding:8px 0}
+          .reun-minuta-ficha > div:last-child {border-bottom:0}
+          .reun-minuta-hero {padding:21px 18px}
+          .reun-minuta-kpi {padding:10px 9px;gap:8px}
+        }
+        </style>
+        <div class="reun-minuta-hero">
+          <div class="reun-minuta-eyebrow">SETF · CONTROL DOCUMENTAL</div>
+          <h2>Seguimiento de minutas por reunión</h2>
+          <p>Registra la entrega de una minuta o documenta el motivo y compromiso de su no entrega.</p>
+        </div>
+        """, unsafe_allow_html=True)
+
         seguimiento_activo = [r for r in reuniones if r["estado"] != "Cancelada"]
         realizadas_para_control = [r for r in seguimiento_activo if r["estado"] == "Realizada"]
         faltan = sum(_reuniones_etiqueta_minuta(r) == "Sin registrar" for r in realizadas_para_control)
@@ -18913,79 +19028,195 @@ def _modulo_reuniones_setf():
             _reuniones_fecha(r["minuta"].get("fecha_compromiso")) < hoy
             for r in seguimiento_activo
         )
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Minutas entregadas", entregadas)
-        c2.metric("Pendientes de entrega", esperando)
-        c3.metric("Compromisos vencidos", compromisos_vencidos)
-        c4.metric("Realizadas sin registro", faltan)
+        tarjetas = [
+            ("Minutas entregadas", entregadas, "▤"),
+            ("Pendientes de entrega", esperando, "◷"),
+            ("Compromisos vencidos", compromisos_vencidos, "!"),
+            ("Reuniones sin registro", faltan, "▦"),
+        ]
+        for columna, (etiqueta, cantidad, icono) in zip(st.columns(4, gap="small"), tarjetas):
+            with columna:
+                st.markdown(
+                    '<div class="reun-minuta-kpi">'
+                    f'<div class="icono">{icono}</div><div>'
+                    f'<div class="etiqueta">{html.escape(etiqueta)}</div>'
+                    f'<strong>{cantidad}</strong></div></div>',
+                    unsafe_allow_html=True,
+                )
+
         if faltan:
-            st.warning(f"Hay {faltan} reunión(es) realizadas sin seguimiento de minuta. "
-                       "Registra la entrega, el compromiso o el motivo de no entrega.")
+            st.warning(f"Hay {faltan} reunión(es) realizadas sin registro de minuta. "
+                       "Indica si se entregó o por qué está pendiente.")
         if compromisos_vencidos:
-            st.error(f"Hay {compromisos_vencidos} compromiso(s) de entrega de minuta con fecha vencida.")
-        filtro_minuta = st.selectbox(
-            "Mostrar", ["Todas", "Sin registrar", "Pendiente de entrega", "No entregada", "Entregada"],
-            key="reun_filtro_minuta")
-        lista_seguimiento = sorted(
-            (r for r in seguimiento_activo if filtro_minuta == "Todas" or
-             _reuniones_etiqueta_minuta(r) == filtro_minuta),
-            key=lambda r: (r["fecha"], r["hora"] or datetime.min.time(), r["fila"]),
-            reverse=True,
-        )
-        por_fila_seguimiento = {r["fila"]: r for r in lista_seguimiento}
-        if not lista_seguimiento:
-            st.info("No hay reuniones que correspondan a este filtro.")
-        else:
-            def _etiqueta_opcion_minuta(fila):
-                rr = por_fila_seguimiento[fila]
-                return (f"{rr['fecha']:%d/%m/%Y} · {rr['asunto'][:85]} · "
-                        f"{_reuniones_etiqueta_minuta(rr)} · fila {fila}")
-            fila_seleccionada = st.selectbox(
-                "Selecciona la reunión que deseas documentar",
-                list(por_fila_seguimiento), format_func=_etiqueta_opcion_minuta,
-                key="reun_minuta_seleccion",
-            )
-            actual = por_fila_seguimiento[fila_seleccionada]
-            existente = actual.get("minuta") or _REUNIONES_MINUTAS_VACIA
-            st.markdown(f"**{html.escape(actual['asunto'] or 'Reunión sin asunto')}**")
-            st.caption(f"{actual['fecha']:%d/%m/%Y} · Responsable: {actual['responsable']} · "
-                       f"Estado de la reunión: {actual['estado']}")
-            if existente.get("enlace"):
-                st.link_button("Ver minuta registrada ↗", existente["enlace"])
-            if existente.get("motivo"):
-                st.info("Motivo o compromiso registrado: " + existente["motivo"])
-            st.markdown("**Registrar entrega o justificar ausencia de minuta**")
-            st.caption("Al guardar se registra el usuario, fecha y hora en la bitácora. "
-                       "Si se entrega más adelante, puedes cambiar el estado a Entregada.")
-            opciones_minuta = list(_REUNIONES_MINUTAS_ESTADOS)
-            previo = existente.get("estado") or "Sin registrar"
-            with st.form(f"reun_minuta_formulario_{fila_seleccionada}"):
-                estado_m = st.selectbox("Estado de la minuta *", opciones_minuta,
-                                        index=opciones_minuta.index(previo) if previo in opciones_minuta else 0)
-                enlace_m = st.text_input("Enlace de la minuta (Google Drive u otra URL HTTPS)",
-                                          value=existente.get("enlace", ""),
-                                          placeholder="https://drive.google.com/...")
-                motivo_m = st.text_area("Motivo de no entrega o compromiso pendiente",
-                                        value=existente.get("motivo", ""),
-                                        placeholder="Indica por qué no se entregó o quién se comprometió a entregarla.")
-                fecha_m = st.text_input("Fecha compromiso (DD/MM/AAAA, opcional)",
-                                        value=existente.get("fecha_compromiso", ""),
-                                        placeholder="15/12/2026")
-                observaciones_m = st.text_area("Comentarios y observaciones",
-                                               value=existente.get("observaciones", ""),
-                                               placeholder="Acuerdos, responsable de la entrega o dónde se resguardó la minuta.")
-                enviar_minuta = st.form_submit_button("Guardar seguimiento de minuta",
-                                                     type="primary", use_container_width=True)
-            if enviar_minuta:
-                try:
-                    _reuniones_guardar_seguimiento_minuta(
-                        actual, estado_m, enlace_m, motivo_m, fecha_m, observaciones_m)
-                    st.session_state.reun_minuta_exito = "Seguimiento de minuta guardado correctamente."
-                    st.rerun()
-                except Exception as error:
-                    st.error(f"No se pudo guardar el seguimiento: {error}")
+            st.error(f"Hay {compromisos_vencidos} compromiso(s) de entrega con fecha vencida.")
         if st.session_state.pop("reun_minuta_exito", ""):
             st.success("Seguimiento de minuta guardado y registrado en el historial.")
+
+        with st.container(key="reun_minuta_filtros"):
+            st.markdown('<div class="reun-minuta-block-title"><span class="icono">⌕</span> Buscar reunión</div>',
+                        unsafe_allow_html=True)
+            filtro_col, estado_col = st.columns([1, 1], gap="medium")
+            with filtro_col:
+                filtro_minuta = st.selectbox(
+                    "Mostrar minutas", ["Todas", "Sin registrar", "Pendiente de entrega",
+                                       "No entregada", "Entregada"], key="reun_filtro_minuta")
+            with estado_col:
+                filtro_estado_reunion = st.selectbox(
+                    "Estado de reunión", ["Todos", *list(_REUNIONES_ESTADOS)],
+                    key="reun_minuta_estado_reunion", help="Opcional: filtra por el estado de la reunión.")
+            lista_seguimiento = sorted(
+                (r for r in seguimiento_activo
+                 if (filtro_minuta == "Todas" or _reuniones_etiqueta_minuta(r) == filtro_minuta)
+                 and (filtro_estado_reunion == "Todos" or r["estado"] == filtro_estado_reunion)),
+                key=lambda r: (r["fecha"], r["hora"] or datetime.min.time(), r["fila"]),
+                reverse=True,
+            )
+            por_fila_seguimiento = {r["fila"]: r for r in lista_seguimiento}
+            if lista_seguimiento:
+                def _etiqueta_opcion_minuta(fila):
+                    rr = por_fila_seguimiento[fila]
+                    return f"{rr['fecha']:%d/%m/%Y} · {rr['asunto'][:85]} · {_reuniones_etiqueta_minuta(rr)}"
+                fila_seleccionada = st.selectbox(
+                    "Reunión", list(por_fila_seguimiento),
+                    format_func=_etiqueta_opcion_minuta, key="reun_minuta_seleccion")
+            else:
+                fila_seleccionada = None
+                st.info("No hay reuniones que correspondan a los filtros seleccionados.")
+
+        if fila_seleccionada is not None:
+            actual = por_fila_seguimiento[fila_seleccionada]
+            existente = actual.get("minuta") or _REUNIONES_MINUTAS_VACIA
+            etiqueta = _reuniones_etiqueta_minuta(actual)
+            clase_estado_minuta = {
+                "Entregada": "entregada", "Pendiente de entrega": "pendiente",
+                "Sin registrar": "sin-registro", "No entregada": "no-entregada",
+            }.get(etiqueta, "sin-registro")
+            st.markdown(
+                '<div class="reun-minuta-ficha">'
+                '<div><small>REUNIÓN SELECCIONADA</small>'
+                f'<strong>{html.escape(actual["asunto"] or "Reunión sin asunto")}</strong></div>'
+                '<div><small>FECHA</small>'
+                f'<strong>{actual["fecha"]:%d/%m/%Y}</strong></div>'
+                '<div><small>RESPONSABLE</small>'
+                f'<strong>{html.escape(actual["responsable"] or "Sin asignar")}</strong></div>'
+                '<div><small>ESTADO DE LA MINUTA</small>'
+                f'<span class="reun-minuta-chip {clase_estado_minuta}">{html.escape(etiqueta)}</span></div>'
+                '</div>', unsafe_allow_html=True,
+            )
+
+            izquierda, derecha = st.columns([1.65, 1], gap="medium", vertical_alignment="top")
+            with izquierda:
+                with st.container(key="reun_minuta_form_card"):
+                    st.markdown(
+                        '<div class="reun-minuta-block-title"><span class="icono">✎</span>'
+                        ' Registrar entrega o justificar ausencia de minuta</div>'
+                        '<div class="reun-minuta-block-sub">Guarda el enlace de la minuta, '
+                        'el compromiso o el motivo de no entrega.</div>', unsafe_allow_html=True)
+                    opciones_minuta = list(_REUNIONES_MINUTAS_ESTADOS)
+                    previo = existente.get("estado") or "Sin registrar"
+                    with st.form(f"reun_minuta_formulario_{fila_seleccionada}"):
+                        estado_m = st.selectbox("Estado de la minuta *", opciones_minuta,
+                                                index=opciones_minuta.index(previo) if previo in opciones_minuta else 0)
+                        enlace_m = st.text_input(
+                            "Enlace de la minuta (Google Drive u otra URL HTTPS)",
+                            value=existente.get("enlace", ""),
+                            placeholder="https://drive.google.com/...")
+                        motivo_m = st.text_area(
+                            "Motivo de no entrega o compromiso pendiente",
+                            value=existente.get("motivo", ""),
+                            placeholder="Indica por qué no se entregó o quién se comprometió a entregarla.",
+                            height=83)
+                        fecha_m = st.text_input(
+                            "Fecha compromiso (DD/MM/AAAA, opcional)",
+                            value=existente.get("fecha_compromiso", ""),
+                            placeholder="15/12/2026")
+                        observaciones_m = st.text_area(
+                            "Comentarios y observaciones",
+                            value=existente.get("observaciones", ""),
+                            placeholder="Acuerdos, responsable de la entrega o resguardo de la minuta.",
+                            height=83)
+                        enviar_minuta = st.form_submit_button(
+                            "Guardar seguimiento de minuta", type="primary", use_container_width=True)
+                    if enviar_minuta:
+                        try:
+                            _reuniones_guardar_seguimiento_minuta(
+                                actual, estado_m, enlace_m, motivo_m, fecha_m, observaciones_m)
+                            st.session_state.reun_minuta_exito = "Seguimiento de minuta guardado correctamente."
+                            st.rerun()
+                        except Exception as error:
+                            st.error(f"No se pudo guardar el seguimiento: {error}")
+
+            with derecha:
+                with st.container(key="reun_minuta_acerca"):
+                    st.markdown('<div class="reun-minuta-block-title"><span class="icono">ⓘ</span>'
+                                ' Acerca del seguimiento</div>', unsafe_allow_html=True)
+                    st.markdown(
+                        '<div class="reun-minuta-info">Esta sección permite registrar '
+                        'la minuta entregada o justificar su ausencia; no modifica '
+                        'el catálogo institucional de minutas.</div>',
+                        unsafe_allow_html=True)
+                with st.container(key="reun_minuta_resumen"):
+                    st.markdown('<div class="reun-minuta-block-title"><span class="icono">▤</span>'
+                                ' Resumen de seguimiento</div>', unsafe_allow_html=True)
+                    raw = existente.get("raw") or []
+                    registrado_por = (raw[8] if len(raw) > 8 and raw[8]
+                                     else raw[6] if len(raw) > 6 and raw[6] else "Sin registrar")
+                    fecha_registro = (raw[9] if len(raw) > 9 and raw[9]
+                                      else raw[7] if len(raw) > 7 else "")
+                    filas_resumen = [
+                        ("Estado de la minuta", etiqueta),
+                        ("Estado de reunión", actual["estado"]),
+                        ("Última actualización", str(fecha_registro).replace("T", " ")[:16] or "—"),
+                        ("Registrado por", registrado_por),
+                    ]
+                    if existente.get("fecha_compromiso"):
+                        filas_resumen.append(("Fecha compromiso", existente["fecha_compromiso"]))
+                    st.markdown("".join(
+                        '<div class="reun-minuta-res-row">'
+                        f'<span>{html.escape(str(k))}</span>'
+                        f'<strong>{html.escape(str(v))}</strong></div>'
+                        for k, v in filas_resumen
+                    ), unsafe_allow_html=True)
+                    if existente.get("enlace"):
+                        st.link_button("Abrir minuta registrada ↗", existente["enlace"],
+                                       use_container_width=True)
+                    if existente.get("motivo"):
+                        st.caption("Compromiso o motivo: " + existente["motivo"])
+
+            with st.container(key="reun_minuta_historial"):
+                st.markdown(
+                    '<div class="reun-minuta-block-title"><span class="icono">▤</span>'
+                    ' Historial de seguimientos</div>', unsafe_allow_html=True)
+                st.caption("Registro actual de la reunión. Los cambios anteriores se consultan solo cuando los necesites.")
+                datos_guardados = existente.get("raw")
+                if datos_guardados:
+                    st.dataframe(pd.DataFrame([{
+                        "Fecha de registro": str(fecha_registro).replace("T", " ")[:16] or "—",
+                        "Estado de la minuta": etiqueta,
+                        "Enlace": existente.get("enlace") or "—",
+                        "Motivo / Compromiso": existente.get("motivo") or "—",
+                        "Comentarios": existente.get("observaciones") or "—",
+                        "Responsable": registrado_por,
+                    }]), hide_index=True, use_container_width=True)
+                else:
+                    st.markdown('<div class="reun-minuta-empty">'
+                                'Aún no hay registros de seguimiento para esta reunión.</div>', unsafe_allow_html=True)
+                if st.checkbox("Consultar modificaciones anteriores", key="reun_minuta_ver_historial"):
+                    try:
+                        movimientos = _reuniones_historial(libro, limite=120)
+                        cambios = [h for h in movimientos
+                                   if str(h.get("Fila", "")) == str(actual["fila"])
+                                   and h.get("Acción") == "Seguimiento de minuta"]
+                        if cambios:
+                            st.dataframe(pd.DataFrame([{
+                                "Fecha": h.get("Fecha", ""),
+                                "Usuario": h.get("Usuario", ""),
+                                "Acción": h.get("Acción", ""),
+                            } for h in cambios]), hide_index=True, use_container_width=True)
+                        else:
+                            st.caption("No hay modificaciones anteriores disponibles para esta reunión.")
+                    except Exception as error:
+                        st.warning("No se pudo consultar el historial de modificaciones: " + str(error))
 
     with pestana_historial:
         st.markdown('<div class="setf-reun-seccion">Historial de modificaciones</div>', unsafe_allow_html=True)
