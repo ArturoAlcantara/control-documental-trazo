@@ -17195,7 +17195,7 @@ def _reuniones_verificar_no_eliminada(libro, original):
                              "Actualiza la página; no se guardaron cambios.")
 
 
-def _reuniones_eliminar_controladamente(original, motivo, confirmar=False):
+def _reuniones_eliminar_controladamente(original, motivo="", confirmar=False):
     """Oculta una reunión del sistema con respaldo y auditoría en Sheets.
 
     No usa delete_rows: las filas de REUNIONES_APP son claves de referencia
@@ -17203,13 +17203,11 @@ def _reuniones_eliminar_controladamente(original, motivo, confirmar=False):
     original se conserva para revisión y recuperación administrativa.
     """
     _exigir_reuniones_setf()
-    motivo = str(motivo or "").strip()
+    # V15.9: un solo clic de confirmación desde el diálogo; sin motivo ni checkbox.
+    # El parámetro motivo sigue existiendo para compatibilidad con llamadas antiguas,
+    # pero los registros nuevos dejan vacía la columna histórica «Motivo».
     if not confirmar:
         raise ValueError("Debes confirmar expresamente la eliminación de la reunión.")
-    if len(motivo) < 10:
-        raise ValueError("Describe el motivo de la eliminación (mínimo 10 caracteres).")
-    if len(motivo) > 500:
-        raise ValueError("El motivo no debe superar 500 caracteres.")
 
     with _candado_minutas_instancia():
         libro, ws = _reuniones_hoja()
@@ -17276,7 +17274,7 @@ def _reuniones_eliminar_controladamente(original, motivo, confirmar=False):
         try:
             hoja_bajas.append_row([
                 reunion_id, str(fila), original["huella"],
-                _texto_sheets_seguro(motivo), identificador_sesion(), momento,
+                "", identificador_sesion(), momento,
                 json.dumps(datos, ensure_ascii=False), original["estado"],
                 json.dumps(snapshot_minuta, ensure_ascii=False),
             ], value_input_option="RAW")
@@ -17291,7 +17289,7 @@ def _reuniones_eliminar_controladamente(original, motivo, confirmar=False):
             _reuniones_registrar_historial(
                 libro, reunion_id, fila, "Eliminación",
                 {"datos": datos, "estado": original["estado"], "minuta": snapshot_minuta},
-                {"datos": datos, "estado": "Eliminada", "motivo": motivo},
+                {"datos": datos, "estado": "Eliminada"},
             )
         except Exception as exc:
             raise RuntimeError("La reunión YA se eliminó de las vistas, pero la bitácora "
@@ -17677,6 +17675,82 @@ def _reuniones_filtrar_directorio(registros, consulta="", campo_busqueda="Asunto
         r.get("fecha") or datetime.min.date(),
         r.get("hora") or datetime.min.time(),
         r.get("fila", 0)), reverse=True)
+
+
+
+# V15.9 · Diálogos de acciones cortas, separados de la edición.
+# Solo escriben cuando se pulsa el botón final. No realizan lecturas al abrir.
+def _reuniones_contenido_eliminar_v159(reunion):
+    _exigir_reuniones_setf()
+    titulo = html.escape(reunion.get("asunto") or "Sin asunto")
+    fecha = reunion["fecha"].strftime("%d/%m/%Y")
+    hora = reunion["hora"].strftime("%H:%M") if reunion.get("hora") else "Sin hora"
+    st.markdown(
+        '<div class="reun-admin-dialog-resumen">'
+        f'<strong>{titulo}</strong><span>📅 {fecha} · ◷ {html.escape(hora)}</span></div>',
+        unsafe_allow_html=True,
+    )
+    st.warning("Esta reunión dejará de mostrarse en la agenda, las búsquedas y el seguimiento. "
+               "Su registro y sus minutas relacionadas se conservarán para auditoría.")
+    if (reunion.get("minuta") or {}).get("raw"):
+        st.caption("La reunión tiene una minuta vinculada. Se conservará, aunque ya no "
+                   "aparezca en las vistas habituales de seguimiento.")
+    volver, confirmar = st.columns(2, gap="small")
+    with volver:
+        if st.button("Volver", key="reun_v159_dialog_eliminar_volver", use_container_width=True):
+            st.rerun()
+    with confirmar:
+        if st.button("Sí, eliminar", key="reun_v159_dialog_eliminar_final",
+                     type="primary", use_container_width=True):
+            try:
+                _reuniones_eliminar_controladamente(reunion, confirmar=True)
+            except Exception as error:
+                st.error(f"No se pudo eliminar la reunión: {error}")
+            else:
+                st.session_state.reun_exito = "Reunión eliminada correctamente; auditoría conservada."
+                st.session_state.reun_editar_actual = None
+                st.session_state.reun_editar_modo = False
+                st.session_state.reun_editar_pagina = 0
+                st.rerun()
+
+
+def _reuniones_contenido_cancelar_v159(reunion):
+    _exigir_reuniones_setf()
+    st.markdown(f'**{html.escape(reunion.get("asunto") or "Sin asunto")}**',
+                unsafe_allow_html=True)
+    st.info("Cancelar cambia el estado a «Cancelada», pero conserva la reunión en "
+            "la agenda y su historial. No es lo mismo que eliminarla.")
+    volver, confirmar = st.columns(2, gap="small")
+    with volver:
+        if st.button("Volver", key="reun_v159_dialog_cancelar_volver", use_container_width=True):
+            st.rerun()
+    with confirmar:
+        if st.button("Sí, cancelar", key="reun_v159_dialog_cancelar_final",
+                     type="primary", use_container_width=True):
+            try:
+                _reuniones_guardar_edicion(
+                    reunion, reunion["fecha"], reunion["hora"], reunion["asunto"],
+                    reunion["ubicacion"], reunion["responsable"], reunion["antecedente"],
+                    "Cancelada", cierre_automatico=False,
+                )
+            except Exception as error:
+                st.error(f"No se pudo cancelar la reunión: {error}")
+            else:
+                st.session_state.reun_exito = "Reunión marcada como cancelada."
+                st.session_state.reun_editar_modo = False
+                st.rerun()
+
+
+
+# Modal nativo si está disponible; popover en versiones más antiguas.
+_reuniones_dialogo_eliminar_v159 = (
+    st.dialog("Eliminar reunión")(_reuniones_contenido_eliminar_v159)
+    if callable(getattr(st, "dialog", None)) else None
+)
+_reuniones_dialogo_cancelar_v159 = (
+    st.dialog("Cancelar reunión")(_reuniones_contenido_cancelar_v159)
+    if callable(getattr(st, "dialog", None)) else None
+)
 
 
 def _modulo_reuniones_setf():
@@ -18286,7 +18360,7 @@ def _modulo_reuniones_setf():
                "consultar y modificar todas las reuniones. Los cambios quedan registrados por usuario.")
 
     pestana_agenda, pestana_registro, pestana_editar, pestana_seguimiento, pestana_historial = st.tabs([
-        "▦ Agenda y calendario", "＋ Nueva reunión", "✎ Editar / eliminar",
+        "▦ Agenda y calendario", "＋ Nueva reunión", "☷ Administrar reuniones",
         "▤ Minutas y seguimiento", "◷ Historial",
     ])
     # El catálogo se obtiene de las cuentas SETF, NO de las reuniones registradas.
@@ -18790,282 +18864,267 @@ def _modulo_reuniones_setf():
                 st.error(f"No se pudo completar el registro: {error}")
 
     with pestana_editar:
-        # Solo presentación: utiliza la lista 'reuniones' ya obtenida arriba.
-        # Los filtros y la selección NO realizan nuevas consultas a Sheets.
+        # V15.9 · Administración de reuniones en dos paneles (lista y ficha).
+        # Filtrado, orden y paginación en memoria, sin lecturas por tarjeta.
         st.markdown("""
         <style>
-        [class*="st-key-reun_editar_filtros"] {
-            background:rgba(255,255,255,.97)!important;
-            border:1px solid #e1dfd7!important;border-radius:14px!important;
-            padding:16px 19px 9px!important;
-            box-shadow:0 6px 18px rgba(29,50,63,.055)!important;
-            margin:12px 0 16px!important;
-        }
-        [class*="st-key-reun_editar_registro_"] {
-            background:rgba(255,255,255,.97)!important;
-            border:1px solid #e0e5e5!important;
-            border-left:4px solid #c29b60!important;
-            border-radius:12px!important;
-            padding:11px 16px!important;margin-bottom:9px!important;
-            box-shadow:0 4px 14px rgba(18,49,64,.045)!important;
-        }
-        [class*="st-key-reun_editar_registro_"]:has(button:disabled) {
-            border-left-color:#507b6e!important;
-            background:#f6faf7!important;
-        }
-        [class*="st-key-reun_editar_registro_"] button {
-            min-height:38px!important;border-radius:8px!important;
-            border:1px solid #cfb68b!important;color:#244659!important;
-            font-size:12px!important;font-weight:700!important;
-        }
-        [class*="st-key-reun_editar_registro_"] button:disabled {
-            color:#386653!important;background:#e5efe7!important;
-            opacity:1!important;
-        }
-        .reun-edit-fila-info {line-height:1.4;padding:3px 0}
-        .reun-edit-fila-info h4 {font-size:15px!important;font-weight:750!important;
-            color:#18384b!important;margin:8px 0 5px!important;line-height:1.34!important;}
-        .reun-edit-fila-info p {font-size:12px!important;color:#687c85!important;
-            margin:0!important;line-height:1.5!important}
-        .reun-edit-chip {display:inline-flex;align-items:center;border:1px solid #d9e1e3;
-            border-radius:7px;padding:4px 8px;font-size:11px;font-weight:700;
-            color:#355269;background:#f3f6f6;margin-right:5px;margin-bottom:2px}
-        .reun-edit-estado {font-size:10px;font-weight:800;border-radius:20px;
-            display:inline-block;padding:4px 9px;vertical-align:middle;margin-left:3px}
-        .reun-edit-estado.programada {background:#fff2c9;color:#866017}
-        .reun-edit-estado.realizada {background:#deefdf;color:#336448}
-        .reun-edit-estado.cancelada {background:#fae0df;color:#a34a42}
-        .reun-edit-estado.confirmar {background:#e8edf2;color:#526b7f}
-        [class*="st-key-reun_editar_vista"] {background:rgba(252,250,246,.98)!important;
-            border:1px solid #d8c5a9!important;border-left:4px solid #b58e51!important;
-            border-radius:15px!important;padding:18px 22px!important;
-            box-shadow:0 7px 21px rgba(27,48,62,.07)!important;
-            margin-top:18px!important;}
-        [class*="st-key-reun_editar_vista"] h3 {color:#183749!important;margin:3px 0 10px!important}
-        [class*="st-key-reun_editar_vista"] .reun-edit-resumen {font-size:13px;
-            color:#4f6672;line-height:1.8;margin:8px 0 14px;}
-        [class*="st-key-reun_editar_vista"] button[kind="primary"] {
-            background:#294f4b!important;border-color:#294f4b!important;color:white!important;
-            border-radius:9px!important;font-weight:750!important;
-        }
-        [class*="st-key-reun_editar_formulario"] {border-top:1px solid #dedbd2;
-            padding-top:14px;margin-top:13px}
-        [class*="st-key-reun_confirmar_baja"] {background:#fff9f7!important;
-            border:1px solid #e8beb5!important;border-radius:11px!important;
-            padding:17px!important;margin:12px 0 3px!important}
-        .reun-baja-advertencia strong {color:#9d3d35;font-size:15px}
-        .reun-baja-advertencia p {color:#6d4f4a;font-size:12px;
-            line-height:1.6;margin:7px 0 12px}
-        [class*="st-key-reun_confirmar_baja"] [data-testid="stForm"] {
-            background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important}
+        .reun-admin-titulo {display:flex;align-items:center;gap:12px;margin:8px 0 3px;
+          color:#19394c;font-weight:850;font-size:clamp(21px,2.3vw,28px)}
+        .reun-admin-titulo .icono {color:#af843e;background:#f4ede0;border-radius:10px;
+          padding:9px;font-size:20px;line-height:1}
+        .reun-admin-sub {color:#647987;font-size:13px;line-height:1.5;margin:0 0 20px}
+        .st-key-reun_admin_lista,.st-key-reun_admin_detalle {
+          background:rgba(255,255,255,.98)!important;border:1px solid #dce2e4!important;
+          border-radius:16px!important;padding:17px!important;
+          box-shadow:0 8px 23px rgba(26,50,64,.075)!important;min-width:0!important}
+        .st-key-reun_admin_detalle {border-top:3px solid #c39a58!important}
+        .st-key-reun_admin_lista {border-top:3px solid #25475b!important}
+        .reun-admin-lista-titulo {font-weight:800;color:#1d394a;font-size:15px;
+          padding:8px 0 4px}
+        .reun-admin-lista-sub {font-size:11px;color:#7c8d93;padding-bottom:9px}
+        [class*="st-key-reun_admin_registro_"] {background:#fff!important;border:1px solid #e0e5e6!important;
+          border-radius:11px!important;padding:10px 12px!important;margin:0 0 7px!important;
+          box-shadow:0 2px 7px rgba(22,49,63,.035)!important;min-width:0!important}
+        [class*="st-key-reun_admin_registro_"]:has(button:disabled) {
+          border:1px solid #be974f!important;background:#fffaf0!important}
+        .reun-admin-fecha {display:inline-block;padding:4px 8px;border-radius:7px;
+          background:#f5efe4;color:#97713e;font-size:10px;font-weight:800;
+          letter-spacing:.25px;margin:0 7px 4px 0}
+        .reun-admin-estado {display:inline-flex;border-radius:14px;padding:3px 9px;
+          font-size:10px;font-weight:800;background:#ecf0f2;color:#466477}
+        .reun-admin-estado.programada {background:#fff2d5;color:#87601e}
+        .reun-admin-estado.realizada {background:#e2f0e7;color:#397354}
+        .reun-admin-estado.cancelada {background:#fbe6e3;color:#9d403d}
+        .reun-admin-estado.confirmar {background:#e6edf4;color:#48677e}
+        .reun-admin-nombre {font-size:14px;font-weight:850;color:#1a384b;
+          line-height:1.38;margin:5px 0 3px;overflow-wrap:anywhere}
+        .reun-admin-meta {font-size:11px;color:#687f8a;line-height:1.5;overflow-wrap:anywhere}
+        .reun-admin-ficha-titulo {font-size:12px;color:#9e793f;font-weight:800;
+          letter-spacing:1.1px;text-transform:uppercase;margin:3px 0 13px}
+        .reun-admin-ficha-asunto {font-size:clamp(18px,1.7vw,22px);font-weight:850;
+          color:#19374b;padding:12px 14px;border-radius:10px;
+          background:#f9f5eb;margin:0 0 16px;line-height:1.35;overflow-wrap:anywhere}
+        .reun-admin-dato {display:grid;grid-template-columns:110px minmax(0,1fr);
+          gap:8px;align-items:start;margin:0 0 12px;font-size:12px;line-height:1.4}
+        .reun-admin-dato .campo {font-weight:800;color:#314c5c}
+        .reun-admin-dato .valor {color:#516a78;overflow-wrap:anywhere}
+        .reun-admin-separador {border-top:1px solid #e4e9e9;margin:14px 0 12px}
+        .reun-admin-acciones-titulo {color:#19394b;font-weight:800;font-size:13px;margin:0 0 8px}
+        .st-key-reun_admin_acciones button {font-size:12px!important;min-height:40px!important;
+          border-radius:9px!important;font-weight:800!important}
+        .st-key-reun_admin_acciones [class*="st-key-reun_admin_eliminar"] button {
+          background:#a32327!important;border-color:#a32327!important;color:white!important}
+        .st-key-reun_admin_acciones [class*="st-key-reun_admin_eliminar"] button:hover {
+          background:#8b1c21!important;border-color:#8b1c21!important}
+        .st-key-reun_admin_acciones [class*="st-key-reun_admin_cancelar"] button {
+          background:#fffaf1!important;border-color:#c39a58!important;color:#725522!important}
+        .st-key-reun_admin_acciones [class*="st-key-reun_admin_editar"] button {
+          background:#193e54!important;border-color:#193e54!important;color:#fff!important}
+        .st-key-reun_admin_detalle [data-testid="stWidgetLabel"] p {
+          font-size:12px!important;font-weight:750!important}
+        .reun-admin-dialog-resumen {border:1px solid #eadfcf;background:#f9f5ed;
+          border-radius:11px;padding:14px;margin:10px 0 16px;color:#19394b}
+        .reun-admin-dialog-resumen strong {font-size:16px;display:block;margin-bottom:7px;
+          overflow-wrap:anywhere}
+        .reun-admin-dialog-resumen span {color:#667786;font-size:12px}
+        @media(max-width:720px){.st-key-reun_admin_lista,.st-key-reun_admin_detalle {
+          padding:12px!important}.reun-admin-dato {grid-template-columns:90px minmax(0,1fr)}}
         </style>
         """, unsafe_allow_html=True)
-        st.markdown('<div class="setf-reun-seccion">Administrar reuniones</div>',
-                    unsafe_allow_html=True)
-        st.markdown('<div class="setf-reun-sub">Busca un registro para corregir sus datos '
-                    'o retirarlo de la agenda mediante eliminación controlada.</div>',
+        st.markdown('<div class="reun-admin-titulo"><span class="icono">▦</span>'
+                    'Administrar reuniones</div>', unsafe_allow_html=True)
+        st.markdown('<div class="reun-admin-sub">Consulta, edita, cancela o elimina las reuniones '
+                    'registradas. Una reunión cancelada se conserva; una eliminada se retira de las vistas.</div>',
                     unsafe_allow_html=True)
         if not reuniones:
-            st.info("No hay reuniones con una fecha reconocible para editar.")
+            st.info("Todavía no hay reuniones registradas para administrar.")
         else:
-            # Identificación real por fila, nunca por el texto (puede repetirse).
-            ordenadas = sorted(reuniones,
-                key=lambda registro: (registro["fecha"], registro["hora"] or datetime.min.time(), registro["fila"]),
-                reverse=True)
-            por_fila = {registro["fila"]: registro for registro in ordenadas}
+            por_fila = {registro["fila"]: registro for registro in reuniones}
             periodos = sorted({(registro["fecha"].year, registro["fecha"].month)
-                               for registro in ordenadas}, reverse=True)
+                               for registro in reuniones}, reverse=True)
             nombres_periodos = {f'{_REUNIONES_MESES[mes-1].capitalize()} {anio}': (anio, mes)
                                 for anio, mes in periodos}
             nombres_periodos = {"Todos los meses": None, **nombres_periodos}
             opciones_estado_editar = ["Todos", *_REUNIONES_ESTADOS]
             opciones_responsable_editar = ["Todos", *opciones_filtro_responsables]
 
-            def _reun_editar_reiniciar_pagina():
+            def _reun_admin_reiniciar_pagina():
                 st.session_state.reun_editar_pagina = 0
 
-            with st.container(key="reun_editar_filtros"):
-                col_buscar, col_periodo = st.columns([2, 1], gap="small")
-                with col_buscar:
-                    buscar_editar = st.text_input(
-                        "Buscar reunión", placeholder="Asunto, ubicación o responsable...",
-                        key="reun_editar_busqueda", on_change=_reun_editar_reiniciar_pagina)
-                with col_periodo:
-                    periodo_editar = st.selectbox(
-                        "Mes de la reunión", list(nombres_periodos), key="reun_editar_periodo",
-                        on_change=_reun_editar_reiniciar_pagina)
-                col_estado, col_responsable = st.columns(2, gap="small")
-                with col_estado:
-                    estado_filtro_editar = st.selectbox(
-                        "Estado", opciones_estado_editar, key="reun_editar_estado_filtro",
-                        on_change=_reun_editar_reiniciar_pagina)
-                with col_responsable:
-                    responsable_filtro_editar = st.selectbox(
-                        "Responsable", opciones_responsable_editar,
-                        key="reun_editar_responsable_filtro", on_change=_reun_editar_reiniciar_pagina)
+            panel_lista, panel_detalle = st.columns([1.10, .90], gap="medium",
+                                                     vertical_alignment="top")
+            with panel_lista:
+                with st.container(key="reun_admin_lista"):
+                    buscar_col, filtro_col = st.columns([3.2, 1], gap="small",
+                                                       vertical_alignment="bottom")
+                    with buscar_col:
+                        buscar_editar = st.text_input(
+                            "Buscar reunión", placeholder="🔎 Buscar por tema, responsable o fecha…",
+                            key="reun_editar_busqueda", on_change=_reun_admin_reiniciar_pagina,
+                            label_visibility="collapsed")
+                    with filtro_col:
+                        with st.popover("⚙ Filtros", use_container_width=True):
+                            periodo_editar = st.selectbox(
+                                "Mes", list(nombres_periodos), key="reun_editar_periodo",
+                                on_change=_reun_admin_reiniciar_pagina)
+                            estado_filtro_editar = st.selectbox(
+                                "Estado", opciones_estado_editar, key="reun_editar_estado_filtro",
+                                on_change=_reun_admin_reiniciar_pagina)
+                            responsable_filtro_editar = st.selectbox(
+                                "Responsable", opciones_responsable_editar,
+                                key="reun_editar_responsable_filtro",
+                                on_change=_reun_admin_reiniciar_pagina)
+                            orden_admin = st.selectbox("Ordenar", ["Más recientes", "Más antiguas"],
+                                key="reun_admin_orden", on_change=_reun_admin_reiniciar_pagina)
 
-            # Filtrar en memoria: no se llama a Google con cada letra escrita.
-            def _texto_local(valor):
-                return unicodedata.normalize("NFKD", str(valor or "")).encode(
-                    "ascii", errors="ignore").decode("ascii").casefold()
+                    def _texto_local(valor):
+                        return unicodedata.normalize("NFKD", str(valor or "")).encode(
+                            "ascii", errors="ignore").decode("ascii").casefold()
 
-            texto_buscado = _texto_local(buscar_editar.strip())
-            periodo_activo = nombres_periodos[periodo_editar]
-            reuniones_filtradas = []
-            for registro in ordenadas:
-                if periodo_activo and ((registro["fecha"].year, registro["fecha"].month) != periodo_activo):
-                    continue
-                if estado_filtro_editar != "Todos" and registro["estado"] != estado_filtro_editar:
-                    continue
-                if responsable_filtro_editar != "Todos" and registro["responsable"] != responsable_filtro_editar:
-                    continue
-                contenido_busqueda = " ".join((registro["asunto"], registro["ubicacion"],
-                    registro["responsable"], registro["antecedente"],
-                    registro["fecha"].strftime("%d/%m/%Y")))
-                if texto_buscado and texto_buscado not in _texto_local(contenido_busqueda):
-                    continue
-                reuniones_filtradas.append(registro)
-
-            st.markdown(f"**{len(reuniones_filtradas)} reunión(es) encontradas**")
-            st.caption("Para corregir datos usa Editar. Para anular una cita usa Estado: Cancelada. "
-                       "Para quitar un registro erróneo de todas las vistas usa Eliminar reunión.")
-            seleccion_actual = st.session_state.get("reun_editar_actual")
-            por_pagina = 5
-            total_paginas = max(1, (len(reuniones_filtradas) + por_pagina - 1) // por_pagina)
-            pagina = min(max(int(st.session_state.get("reun_editar_pagina", 0)), 0), total_paginas - 1)
-            st.session_state.reun_editar_pagina = pagina
-            visibles = reuniones_filtradas[pagina * por_pagina:(pagina + 1) * por_pagina]
-            clases_estado = {"Programada": "programada", "Realizada": "realizada",
-                              "Cancelada": "cancelada", "Por confirmar": "confirmar"}
-
-            if not visibles:
-                st.info("No se encontraron reuniones con estos filtros. Prueba otro mes o una búsqueda diferente.")
-            for registro in visibles:
-                fila = registro["fila"]
-                esta_seleccionada = fila == seleccion_actual
-                hora_texto = (registro["hora"].strftime("%H:%M") if registro["hora"]
-                              else (str(registro["datos"][2]).strip() or "Hora sin definir"))
-                fecha_texto = registro["fecha"].strftime("%d/%m/%Y")
-                estado_seguro = html.escape(registro["estado"])
-                clase_estado = clases_estado.get(registro["estado"], "confirmar")
-                with st.container(key=f"reun_editar_registro_{fila}"):
-                    info, accion = st.columns([5, 1.15], gap="medium", vertical_alignment="center")
-                    with info:
-                        st.markdown(
-                            '<div class="reun-edit-fila-info">'
-                            f'<span class="reun-edit-chip">📅 {fecha_texto}</span>'
-                            f'<span class="reun-edit-chip">◷ {html.escape(hora_texto)}</span>'
-                            f'<span class="reun-edit-estado {clase_estado}">{estado_seguro}</span>'
-                            f'<h4>{html.escape(registro["asunto"] or "Sin asunto")}</h4>'
-                            f'<p>Minuta: {html.escape(_reuniones_etiqueta_minuta(registro))}</p>'
-                            f'<p>Responsable: {html.escape(registro["responsable"] or "Sin asignar")}'
-                            f' &nbsp; · &nbsp; {html.escape(registro["ubicacion"] or "Sin ubicación")}</p>'
-                            '</div>', unsafe_allow_html=True)
-                    with accion:
-                        if esta_seleccionada:
-                            st.button("✓ Seleccionada", disabled=True, use_container_width=True,
-                                      key=f"reun_editar_sel_{fila}")
-                        elif st.button("Seleccionar", key=f"reun_editar_sel_{fila}",
-                                       use_container_width=True):
-                            st.session_state.reun_editar_actual = fila
-                            st.session_state.reun_editar_modo = False
-                            st.session_state.reun_editar_eliminar = False
-                            st.rerun()
-
-            if total_paginas > 1:
-                anterior, indicador, siguiente = st.columns([1, 3, 1], vertical_alignment="center")
-                with anterior:
-                    if st.button("← Anteriores", key="reun_editar_anterior",
-                                 use_container_width=True, disabled=pagina == 0):
-                        st.session_state.reun_editar_pagina = pagina - 1
-                        st.rerun()
-                with indicador:
-                    st.caption(f"Página {pagina + 1} de {total_paginas} · {len(reuniones_filtradas)} reuniones")
-                with siguiente:
-                    if st.button("Siguientes →", key="reun_editar_siguiente",
-                                 use_container_width=True, disabled=pagina == total_paginas - 1):
-                        st.session_state.reun_editar_pagina = pagina + 1
-                        st.rerun()
-
-            if seleccion_actual in por_fila:
-                r = por_fila[seleccion_actual]
-                fecha_texto = r["fecha"].strftime("%d/%m/%Y")
-                hora_texto = r["hora"].strftime("%H:%M") if r["hora"] else str(r["datos"][2])
-                with st.container(key="reun_editar_vista"):
-                    st.markdown('**REUNIÓN SELECCIONADA · VISTA PREVIA**')
-                    st.markdown(f'<h3>{html.escape(r["asunto"] or "Sin asunto")}</h3>',
+                    texto_buscado = _texto_local(buscar_editar.strip())
+                    periodo_activo = nombres_periodos[periodo_editar]
+                    reuniones_filtradas = []
+                    for registro in reuniones:
+                        if periodo_activo and (registro["fecha"].year, registro["fecha"].month) != periodo_activo:
+                            continue
+                        if estado_filtro_editar != "Todos" and registro["estado"] != estado_filtro_editar:
+                            continue
+                        if responsable_filtro_editar != "Todos" and registro["responsable"] != responsable_filtro_editar:
+                            continue
+                        contenido = " ".join((registro["asunto"], registro["ubicacion"],
+                            registro["responsable"], registro["antecedente"],
+                            registro["fecha"].strftime("%d/%m/%Y")))
+                        if texto_buscado and texto_buscado not in _texto_local(contenido):
+                            continue
+                        reuniones_filtradas.append(registro)
+                    reuniones_filtradas.sort(
+                        key=lambda x: (x["fecha"], x["hora"] or datetime.min.time(), x["fila"]),
+                        reverse=orden_admin == "Más recientes")
+                    st.markdown(f'<div class="reun-admin-lista-titulo">Reuniones ({len(reuniones_filtradas)})'
+                                '</div><div class="reun-admin-lista-sub">Selecciona una para ver las acciones.</div>',
                                 unsafe_allow_html=True)
-                    st.markdown(
-                        '<div class="reun-edit-resumen">'
-                        f'<strong>Fecha y hora:</strong> {fecha_texto} · {html.escape(hora_texto)}'
-                        f'<br><strong>Responsable:</strong> {html.escape(r["responsable"] or "Sin asignar")}'
-                        f'<br><strong>Ubicación:</strong> {html.escape(r["ubicacion"] or "Sin ubicación")}'
-                        f'<br><strong>Estado:</strong> {html.escape(r["estado"])}'
-                        f'<br><strong>Minuta:</strong> {html.escape(_reuniones_etiqueta_minuta(r))}'
-                        f'<br><strong>Antecedente:</strong> {html.escape(r["antecedente"] or "Sin antecedente")}'
-                        '</div>', unsafe_allow_html=True)
-                    if not st.session_state.get("reun_editar_modo", False):
-                        editar_boton, eliminar_boton, quitar_boton = st.columns([2.0, 1.3, 1.05], gap="small")
-                        with editar_boton:
-                            if st.button("✎ Editar esta reunión", type="primary",
-                                         use_container_width=True, key="reun_editar_abrir"):
-                                st.session_state.reun_editar_modo = True
-                                st.session_state.reun_editar_eliminar = False
-                                st.rerun()
-                        with eliminar_boton:
-                            if st.button("🗑 Eliminar reunión", use_container_width=True,
-                                         key="reun_editar_abrir_eliminar", type="secondary"):
-                                st.session_state.reun_editar_eliminar = True
-                                st.rerun()
-                        with quitar_boton:
-                            if st.button("Cerrar selección", use_container_width=True,
-                                         key="reun_editar_quitar"):
-                                st.session_state.reun_editar_actual = None
-                                st.session_state.reun_editar_modo = False
-                                st.session_state.reun_editar_eliminar = False
-                                st.rerun()
-                        if st.session_state.get("reun_editar_eliminar", False):
-                            with st.container(key="reun_confirmar_baja"):
-                                st.markdown('<div class="reun-baja-advertencia"><strong>Confirmar eliminación de reunión</strong>'
-                                            '<p>Esta acción es distinta de «Cancelada». Retira la reunión de la agenda, '
-                                            'las búsquedas y el seguimiento. No borra físicamente la fila de Sheets: '
-                                            'conserva la información para auditoría y recuperación administrativa.</p></div>',
-                                            unsafe_allow_html=True)
-                                if (r.get("minuta") or {}).get("raw"):
-                                    st.warning("Esta reunión tiene un registro de minuta vinculado. "
-                                               "También dejará de aparecer en el seguimiento; su respaldo se conservará.")
-                                with st.form(key=f"reun_baja_form_{seleccion_actual}"):
-                                    motivo_baja = st.text_area("Motivo de la eliminación *", max_chars=500,
-                                        placeholder="Ej. Registro duplicado o información capturada por error.")
-                                    confirmar_baja = st.checkbox(
-                                        "Confirmo que deseo eliminar esta reunión del sistema")
-                                    accion_baja, accion_volver = st.columns([1, 1], gap="small")
-                                    with accion_baja:
-                                        aplicar_baja = st.form_submit_button(
-                                            "Confirmar eliminación", use_container_width=True)
-                                    with accion_volver:
-                                        cancelar_baja = st.form_submit_button(
-                                            "Volver sin eliminar", use_container_width=True)
-                                if cancelar_baja:
-                                    st.session_state.reun_editar_eliminar = False
+                    seleccion_actual = st.session_state.get("reun_editar_actual")
+                    # Selección automática inicial y al cambiar filtros: elimina un clic
+                    # y evita mostrar detalles ajenos a los resultados visibles.
+                    ids_filtrados = {registro["fila"] for registro in reuniones_filtradas}
+                    if seleccion_actual not in ids_filtrados:
+                        seleccion_actual = (reuniones_filtradas[0]["fila"]
+                                            if reuniones_filtradas else None)
+                        st.session_state.reun_editar_actual = seleccion_actual
+                        st.session_state.reun_editar_modo = False
+                    por_pagina = 5
+                    total_paginas = max(1, (len(reuniones_filtradas) + por_pagina - 1) // por_pagina)
+                    pagina = min(max(int(st.session_state.get("reun_editar_pagina", 0)), 0),
+                                 total_paginas - 1)
+                    st.session_state.reun_editar_pagina = pagina
+                    visibles = reuniones_filtradas[pagina * por_pagina:(pagina + 1) * por_pagina]
+                    # En cada página la ficha corresponde a una tarjeta visible.
+                    if visibles and seleccion_actual not in {item["fila"] for item in visibles}:
+                        seleccion_actual = visibles[0]["fila"]
+                        st.session_state.reun_editar_actual = seleccion_actual
+                        st.session_state.reun_editar_modo = False
+                    clases_estado = {"Programada": "programada", "Realizada": "realizada",
+                                      "Cancelada": "cancelada", "Por confirmar": "confirmar"}
+                    if not visibles:
+                        st.info("No hay reuniones que coincidan con los filtros seleccionados.")
+                    for registro in visibles:
+                        fila = registro["fila"]
+                        esta_seleccionada = fila == seleccion_actual
+                        fecha_texto = registro["fecha"].strftime("%d/%m/%Y")
+                        hora_texto = registro["hora"].strftime("%H:%M") if registro["hora"] else "Sin hora"
+                        clase_estado = clases_estado.get(registro["estado"], "confirmar")
+                        with st.container(key=f"reun_admin_registro_{fila}"):
+                            resumen, boton = st.columns([4.0, 1.0], gap="small", vertical_alignment="center")
+                            with resumen:
+                                st.markdown(
+                                    '<div>'
+                                    f'<span class="reun-admin-fecha">{fecha_texto} · {html.escape(hora_texto)}</span>'
+                                    f'<span class="reun-admin-estado {clase_estado}">{html.escape(registro["estado"])}</span>'
+                                    f'<div class="reun-admin-nombre">{html.escape(registro["asunto"] or "Sin asunto")}</div>'
+                                    f'<div class="reun-admin-meta">{html.escape(registro["responsable"] or "Sin asignar")}'
+                                    f' · {html.escape(registro["ubicacion"] or "Sin ubicación")}</div>'
+                                    '</div>', unsafe_allow_html=True)
+                            with boton:
+                                if esta_seleccionada:
+                                    st.button("✓ Vista", disabled=True, use_container_width=True,
+                                              key=f"reun_admin_ver_{fila}")
+                                elif st.button("Ver", key=f"reun_admin_ver_{fila}",
+                                               use_container_width=True):
+                                    st.session_state.reun_editar_actual = fila
+                                    st.session_state.reun_editar_modo = False
                                     st.rerun()
-                                if aplicar_baja:
-                                    try:
-                                        _reuniones_eliminar_controladamente(
-                                            r, motivo_baja, confirmar=confirmar_baja)
-                                        st.session_state.reun_exito = "Reunión eliminada de las vistas y respaldada en auditoría."
-                                        st.session_state.reun_editar_actual = None
-                                        st.session_state.reun_editar_modo = False
-                                        st.session_state.reun_editar_eliminar = False
-                                        st.rerun()
-                                    except Exception as error:
-                                        st.error(f"No se pudo completar la eliminación: {error}")
+                    if total_paginas > 1:
+                        previo, indic, proximo = st.columns([1, 2, 1], vertical_alignment="center")
+                        with previo:
+                            if st.button("‹", key="reun_admin_anterior", disabled=pagina == 0,
+                                         use_container_width=True):
+                                st.session_state.reun_editar_pagina = pagina - 1
+                                st.rerun()
+                        with indic:
+                            st.caption(f"Página {pagina+1} de {total_paginas}")
+                        with proximo:
+                            if st.button("›", key="reun_admin_siguiente",
+                                         disabled=pagina == total_paginas - 1,
+                                         use_container_width=True):
+                                st.session_state.reun_editar_pagina = pagina + 1
+                                st.rerun()
+            with panel_detalle:
+                with st.container(key="reun_admin_detalle"):
+                    r = por_fila.get(seleccion_actual)
+                    if r is None:
+                        st.markdown('<div class="reun-admin-ficha-titulo">Reunión seleccionada</div>',
+                                    unsafe_allow_html=True)
+                        st.info("Selecciona una reunión de la lista para ver sus datos y acciones.")
                     else:
-                        with st.container(key="reun_editar_formulario"):
+                        fecha_texto = r["fecha"].strftime("%d/%m/%Y")
+                        hora_texto = r["hora"].strftime("%H:%M") if r["hora"] else "Sin hora"
+                        st.markdown('<div class="reun-admin-ficha-titulo">Reunión seleccionada</div>'
+                                    f'<div class="reun-admin-ficha-asunto">{html.escape(r["asunto"] or "Sin asunto")}'
+                                    '</div>', unsafe_allow_html=True)
+                        for etiqueta, valor in (
+                            ("📅 Fecha", fecha_texto), ("◷ Hora", hora_texto),
+                            ("Responsable", r["responsable"] or "Sin asignar"),
+                            ("Ubicación", r["ubicacion"] or "Sin ubicación"),
+                            ("Estado", r["estado"]),
+                            ("Minuta", _reuniones_etiqueta_minuta(r)),
+                            ("Antecedente", r["antecedente"] or "Sin antecedente"),
+                        ):
+                            st.markdown('<div class="reun-admin-dato">'
+                                        f'<span class="campo">{html.escape(etiqueta)}</span>'
+                                        f'<span class="valor">{html.escape(valor)}</span></div>',
+                                        unsafe_allow_html=True)
+                        st.markdown('<div class="reun-admin-separador"></div>', unsafe_allow_html=True)
+                        if not st.session_state.get("reun_editar_modo", False):
+                            st.markdown('<div class="reun-admin-acciones-titulo">Acciones</div>',
+                                        unsafe_allow_html=True)
+                            with st.container(key="reun_admin_acciones"):
+                                acc_editar, acc_cancelar, acc_eliminar = st.columns(3, gap="small")
+                                with acc_editar:
+                                    if st.button("✎ Editar", use_container_width=True, key="reun_admin_editar"):
+                                        st.session_state.reun_editar_modo = True
+                                        st.rerun()
+                                with acc_cancelar:
+                                    if _reuniones_dialogo_cancelar_v159 is not None:
+                                        if st.button("× Cancelar", use_container_width=True,
+                                                     key="reun_admin_cancelar",
+                                                     disabled=r["estado"] == "Cancelada"):
+                                            _reuniones_dialogo_cancelar_v159(r)
+                                    elif r["estado"] != "Cancelada":
+                                        with st.popover("× Cancelar", use_container_width=True):
+                                            _reuniones_contenido_cancelar_v159(r)
+                                with acc_eliminar:
+                                    if _reuniones_dialogo_eliminar_v159 is not None:
+                                        if st.button("▣ Eliminar", use_container_width=True,
+                                                     key="reun_admin_eliminar"):
+                                            _reuniones_dialogo_eliminar_v159(r)
+                                    else:
+                                        with st.popover("▣ Eliminar", use_container_width=True):
+                                            _reuniones_contenido_eliminar_v159(r)
+                        else:
                             st.markdown("**Editar datos y seguimiento**")
                             st.caption("Los cambios se guardan únicamente al confirmar el formulario.")
                             if not r["hora"]:
-                                st.warning("La hora original no se reconoció. Indica la hora correcta antes de guardar.")
+                                st.warning("La hora original no se reconoció. Indica una hora válida antes de guardar.")
                             with st.form(key=f"reun_editar_form_{seleccion_actual}"):
                                 asunto_e = st.text_input("Asunto *", value=r["asunto"])
                                 c1, c2 = st.columns(2)
@@ -19084,17 +19143,15 @@ def _modulo_reuniones_setf():
                                     index=opciones_edicion.index(r["responsable"]) if r["responsable"] in opciones_edicion else 0)
                                 manual_e = st.text_input("Nombre del responsable externo")
                                 antecedente_e = st.text_input("Antecedente", value=r["antecedente"],
-                                    help="Si ya existe un hipervínculo con texto en Google Sheets, déjalo igual para conservar su URL.")
+                                    help="Si existe un hipervínculo con texto en Sheets, déjalo igual para conservar su URL.")
                                 estado_e = st.selectbox("Estado", _REUNIONES_ESTADOS,
                                                         index=_REUNIONES_ESTADOS.index(r["estado"]))
-                                cierre_e = st.checkbox(
-                                    "Marcar automáticamente como realizada al día siguiente",
+                                cierre_e = st.checkbox("Marcar automáticamente como realizada al día siguiente",
                                     value=bool(r.get("cierre_automatico")),
-                                    help="Las reuniones antiguas tienen esta opción desactivada hasta que la habilites. "
-                                         "Solo opera mientras el estado sea Programada.",
-                                    disabled=estado_e != "Programada",
-                                )
-                                guardar_e = st.form_submit_button("Guardar cambios", type="primary", use_container_width=True)
+                                    help="Solo opera mientras el estado sea Programada.",
+                                    disabled=estado_e != "Programada")
+                                guardar_e = st.form_submit_button("Guardar cambios", type="primary",
+                                                                   use_container_width=True)
                             if guardar_e:
                                 try:
                                     asignado_e = manual_e.strip() if responsable_e == "Otro responsable (externo)…" else responsable_e
@@ -19105,15 +19162,12 @@ def _modulo_reuniones_setf():
                                                                cierre_automatico=cierre_e and estado_e == "Programada")
                                     st.session_state.reun_exito = "Actualización correcta"
                                     st.session_state.reun_editar_modo = False
-                                    st.session_state.reun_editar_actual = None
                                     st.rerun()
                                 except Exception as error:
                                     st.error(f"No se pudo completar la edición: {error}")
-                        if st.button("← Volver a la vista previa sin guardar", key="reun_editar_cancelar_form"):
-                            st.session_state.reun_editar_modo = False
-                            st.rerun()
-            else:
-                st.caption("Selecciona una reunión de la lista para revisar sus datos antes de editarla.")
+                            if st.button("← Volver sin guardar", key="reun_admin_volver_edicion"):
+                                st.session_state.reun_editar_modo = False
+                                st.rerun()
 
     with pestana_seguimiento:
         # V15.7: renovación VISUAL exclusiva del seguimiento de minutas.
