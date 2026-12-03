@@ -7739,7 +7739,7 @@ def _bandeja_borradores_compartida():
         return
     # Una tarjeta por expediente; las acciones y el historial se despliegan
     # solo al abrirlo. Así pueden verse numerosos pendientes a la vez.
-    import html
+
     st.markdown(
         '<div class="rev-list-intro"><div><span class="rev-list-kicker">BANDEJA DE SEGUIMIENTO</span>'
         '<h4>Expedientes por atender</h4><p>Abre únicamente el documento en el que vas a trabajar.</p></div>'
