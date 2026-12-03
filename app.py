@@ -12073,60 +12073,288 @@ def _setf_marcar_leida(evento_id):
         _setf_leidas.clear()
 
 
-def _setf_campana():
-    """Centro de notificaciones a demanda.
+def _setf_url_documento(url):
+    """Only real Google Drive/Docs links can be opened from the notification bell."""
+    from urllib.parse import urlparse
+    valor = str(url or "").strip()
+    try:
+        partes = urlparse(valor)
+        return valor if (partes.scheme == "https" and partes.hostname in
+                         {"drive.google.com", "docs.google.com"}) else ""
+    except (TypeError, ValueError):
+        return ""
 
-    No consultar Sheets/Drive en cada render de la barra: esas llamadas
-    síncronas pueden hacer parecer congelada la navegación si hay latencia
-    o se alcanza una cuota 429. Se mantienen las mismas notificaciones,
-    opciones de lectura y navegación cuando el usuario las solicita.
+
+def _setf_tareas_desde_registros(oficios, borradores, modalidades, *,
+                                 usuario, responsable, es_tte, es_revisor):
+    """Pure, read-only projection of actionable notices from authoritative Sheets.
+
+    Opening or reading a notice has NO impact on its lifetime. The latest stage
+    of each expediente and the actual OFICIOS status are the source of truth.
+    We intentionally do NOT write an extra queue to Sheets or use per-session
+    flags to decide whether a task is resolved.
     """
-    if "setf_avisos_abiertos" not in st.session_state:
-        st.session_state.setf_avisos_abiertos = False
-    total_anterior = st.session_state.get("setf_avisos_ultimo_total", 0)
-    titulo = f"🔔 {total_anterior}" if total_anterior else "🔔"
-    if st.button(titulo, key="setf_campana_toggle", help="Centro de notificaciones",
-                 use_container_width=True):
-        st.session_state.setf_avisos_abiertos = not st.session_state.setf_avisos_abiertos
-    if not st.session_state.setf_avisos_abiertos:
-        return
+    ofic = {}
+    for r in oficios:
+        key = (str(r.get("Folio", "")).strip(), str(r.get("No. de oficio", "")).strip())
+        if all(key):
+            ofic[key] = r
 
-    # Estas lecturas solo se ejecutan si el centro está activado.
-    try:
-        eventos = _setf_notificaciones_actuales()
-    except Exception as exc:
-        st.warning(f"No fue posible consultar las notificaciones: {exc}")
-        return
+    ultimas = {}
+    for r in borradores:
+        key = (str(r.get("Folio", "")).strip(), str(r.get("No. de oficio", "")).strip())
+        if key not in ofic:
+            continue
+        try:
+            version = int(r.get("Version") or 0)
+        except (ValueError, TypeError):
+            continue
+        anterior = ultimas.get(key)
+        if anterior is None or version >= anterior[0]:
+            ultimas[key] = (version, r)
+
+    directos = {}
+    for m in modalidades:
+        if str(m.get("Tipo de trámite", "")).strip() == "Directo":
+            key = (str(m.get("Folio", "")).strip(), str(m.get("No. de oficio", "")).strip())
+            if key in ofic:
+                directos[key] = m
+
+    pendientes = []
+    def alta(key, *, etapa, version, titulo, texto, bandeja, url="", tipo="ordinario",
+             fecha="", asignado=""):
+        folio, numero = key
+        clave = f"{tipo}|{etapa}|{folio}|{numero}|{version}|{usuario}"
+        evento_id = "accion:" + hashlib.sha256(clave.encode("utf-8")).hexdigest()[:24]
+        pendientes.append({
+            "id": evento_id, "tipo": tipo, "etapa": etapa, "titulo": titulo,
+            "detalle": texto, "folio": folio, "numero": numero,
+            "version": version, "destino": "pendientes", "bandeja": bandeja,
+            "documento": _setf_url_documento(url), "fecha": str(fecha or ""),
+            "asignado": asignado,
+        })
+
+    for key, oficio in ofic.items():
+        estado = str(oficio.get("Estatus", "")).strip()
+        asignado = str(oficio.get("Responsable", "")).strip()
+        mio = bool(responsable and normalizar_texto(asignado) == normalizar_texto(responsable))
+        asunto = str(oficio.get("Asunto") or "").strip()
+        numero = key[1]
+        directo = directos.get(key)
+        if directo is not None:
+            estado_aux = str(directo.get("Estado directo", "")).strip()
+            documento = directo.get("URL principal", "")
+            fecha = directo.get("Fecha registro", "")
+            if es_tte and estado == "En revisión" and estado_aux == "Pendiente de autorización":
+                alta(key, etapa="revision", version=0, titulo="Revisar trámite directo",
+                     texto=f"{numero} · {asunto}", bandeja="Por revisar",
+                     url=documento, tipo="directo", fecha=fecha, asignado=asignado)
+            elif mio and not es_tte and estado == "Autorizado para firma" and estado_aux == "Autorizado para firma":
+                alta(key, etapa="formalizacion", version=0, titulo="Formalizar oficio autorizado",
+                     texto=f"{numero} · {asunto}", bandeja="Mis oficios",
+                     url=documento, tipo="directo", fecha=fecha, asignado=asignado)
+            elif es_revisor and estado == "En correcciones" and estado_aux == "En correcciones":
+                alta(key, etapa="correcciones", version=0, titulo="Corregir trámite directo",
+                     texto=f"{numero} · {asunto}", bandeja="Por revisar",
+                     url=documento, tipo="directo", fecha=fecha, asignado=asignado)
+            continue
+
+        vigente = ultimas.get(key)
+        if not vigente:
+            continue
+        version, b = vigente
+        etapa = str(b.get("Etapa", "")).strip()
+        documento = b.get("URL", "")
+        fecha = b.get("Fecha registro", "")
+        if es_tte and etapa == ETAPA_TTE and estado == "En revisión":
+            alta(key, etapa="revision", version=version, titulo="Documento pendiente de revisión",
+                 texto=f"{numero} · Versión {version} · {asunto}", bandeja="Por revisar",
+                 url=documento, fecha=fecha, asignado=asignado)
+        elif mio and not es_tte and etapa in (ETAPA_CORRECCIONES, ETAPA_RETORNO_FIRMA) and estado in ("En correcciones", "Recaído"):
+            alta(key, etapa="correcciones", version=version, titulo="Correcciones por atender",
+                 texto=f"{numero} · Versión {version} · {asunto}", bandeja="Mis oficios",
+                 url=documento, fecha=fecha, asignado=asignado)
+        elif mio and not es_tte and etapa == ETAPA_APROBADO and estado == "Autorizado para firma":
+            alta(key, etapa="formalizacion", version=version,
+                 titulo="Autorizado · pendiente de envío a firma",
+                 texto=f"{numero} · Versión {version} · {asunto}", bandeja="Mis oficios",
+                 url=documento, fecha=fecha, asignado=asignado)
+
+    # Stable order, deduped by account/task/version, no arbitrary "read" filtering.
+    pendientes = list({p["id"]: p for p in pendientes}.values())
+    return sorted(pendientes, key=lambda p: (p["fecha"], p["numero"]), reverse=True)
+
+
+def _setf_tareas_actuales():
+    """Use already-shared 25-second Sheets snapshots; never load Drive in navbar."""
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        return []
     usuario = identificador_sesion()
-    try:
-        leidas = _setf_leidas(usuario)
-    except Exception:
-        st.caption("Avisos: almacenamiento de lecturas no disponible.")
-        leidas = set()
-    pendientes = [e for e in eventos if e["id"] not in leidas]
-    st.session_state.setf_avisos_ultimo_total = len(pendientes)
-    with st.popover("Ver avisos", use_container_width=True):
-        st.markdown("**Centro de notificaciones SETF**")
-        tipo = st.radio("Mostrar", ["No leídas", "Todas"], horizontal=True,
-                        key="setf_aviso_filtro")
-        vistos = pendientes if tipo == "No leídas" else eventos
-        if not vistos:
-            st.caption("No hay avisos en esta categoría.")
-        for e in vistos[:20]:
-            st.markdown(f'**{html.escape(e["titulo"])}**')
-            st.caption(e["detalle"])
-            a, b = st.columns(2)
-            with a:
-                if st.button("Ver módulo", key="setf_aviso_ir_" + e["id"]):
-                    navegar_a(e["destino"])
-            with b:
-                if e["id"] not in leidas and st.button(
-                    "Marcar leído", key="setf_aviso_leer_" + e["id"]
-                ):
-                    _setf_marcar_leida(e["id"])
-                    st.rerun()
-            st.divider()
+    return _setf_tareas_desde_registros(
+        _leer_registros_oficios_por_area("setf"),
+        _leer_registros_borradores_por_area("setf"),
+        _leer_modalidades_por_area("setf"),
+        usuario=usuario,
+        responsable=str(st.session_state.get("responsable_oficios") or "").strip(),
+        es_tte=puede_realizar_revision_final(),
+        es_revisor=puede_gestionar_borradores(),
+    )
 
+
+def _setf_pdfs_de_entregas():
+    """Find already-linked PDFs ONLY while the bell is open; no Drive API reads."""
+    enlaces = {}
+    for evento in _leer_registros_eventos_por_area("setf"):
+        if str(evento.get("Accion", "")).strip() != _SETf_EVENTO_ENTREGA_MESA:
+            continue
+        try:
+            detalle = json.loads(str(evento.get("Detalle") or ""))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(detalle, dict) or detalle.get("esquema") != "entrega_mesa_pareada_v1":
+            continue
+        word, pdf = detalle.get("word"), detalle.get("pdf")
+        if not isinstance(word, dict) or not isinstance(pdf, dict):
+            continue
+        key = (str(evento.get("Folio", "")).strip(),
+               str(evento.get("No. de oficio", "")).strip(),
+               str(word.get("drive_id", "")).strip())
+        url = _setf_url_documento(pdf.get("url"))
+        if url and all(key):
+            enlaces[key] = url
+    return enlaces
+
+
+def _setf_ir_a_accion(tarea):
+    """Open the permitted work queue and highlight the referenced folio."""
+    exigir_sesion()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Solo SETF puede consultar estas tareas.")
+    bandeja = str(tarea.get("bandeja", ""))
+    if bandeja == "Por revisar" and not (puede_realizar_revision_final() or puede_gestionar_borradores()):
+        raise PermissionError("Esta bandeja requiere permiso de revisión.")
+    st.session_state["setf_pend_vista"] = "Mis pendientes"
+    st.session_state["pend_bandeja"] = bandeja
+    if bandeja == "Por revisar" and puede_realizar_revision_final():
+        # Existing review table uses this exact widget key for filtering.
+        st.session_state["tte_busqueda_revision"] = str(tarea.get("folio", ""))
+    st.session_state["setf_aviso_expediente_destacado"] = (
+        str(tarea.get("folio", "")), str(tarea.get("numero", "")))
+    navegar_a("pendientes")
+
+
+def _setf_campana():
+    """Actionable persistent inbox and the original dismissible informative notices.
+
+    A task remains visible until its authoritative workflow transition closes it;
+    the NOTIFICACIONES_LECTURAS sheet applies only to informative events.
+    """
+    if _area_activa_validada() != "setf":
+        return
+    try:
+        tareas = _setf_tareas_actuales()
+        carga_error = ""
+    except Exception as exc:
+        tareas = []
+        carga_error = _mensaje_error_sheets(exc)
+
+    cantidad = len(tareas)
+    etiqueta = f"🔔 {cantidad}" if cantidad else "🔔"
+    # Native popover: one click on bell, not a second "Ver avisos" button.
+    with st.popover(etiqueta, use_container_width=True, help="Acciones pendientes y avisos SETF"):
+        with st.container(key="setf_campana_panel_v16"):
+            st.markdown("**🔔 Centro de notificaciones**")
+            st.caption("Las tareas pendientes permanecen hasta que se resuelvan en el expediente.")
+            if carga_error:
+                st.error("No fue posible actualizar el contador de pendientes: " + carga_error)
+                st.caption("El contador puede estar incompleto. No se han cerrado tareas.")
+            if st.button("↻ Actualizar avisos", key="setf_avisos_recargar_v16",
+                         use_container_width=True):
+                _leer_registros_oficios_por_area.clear()
+                _leer_registros_borradores_por_area.clear()
+                _leer_modalidades_por_area.clear()
+                _leer_registros_eventos_por_area.clear()
+                _setf_notificaciones_por_usuario.clear()
+                st.rerun()
+
+            tab_acciones, tab_informativas = st.tabs([
+                f"Requieren acción ({cantidad})", "Informativas"
+            ])
+            with tab_acciones:
+                if carga_error:
+                    st.warning("No se pueden verificar los pendientes por el momento.")
+                elif not tareas:
+                    st.success("No tienes acciones documentales pendientes.")
+                else:
+                    st.caption("**No se pueden borrar ni marcar como leídas.**")
+                    try:
+                        pdf_pareados = _setf_pdfs_de_entregas()
+                        versiones = {(
+                            str(r.get("Folio", "")).strip(),
+                            str(r.get("No. de oficio", "")).strip(),
+                            int(r.get("Version") or 0)): str(r.get("Drive ID", "")).strip()
+                            for r in _leer_registros_borradores_por_area("setf")
+                        }
+                    except Exception:
+                        pdf_pareados, versiones = {}, {}
+                    if len(tareas) > 20:
+                        st.caption(f"Mostrando 20 de {len(tareas)} pendientes. Abre la bandeja para ver todos.")
+                    for tarea in tareas[:20]:
+                        token = tarea["id"][-18:]
+                        with st.container(border=True, key=f"setf_aviso_tarea_{token}"):
+                            st.markdown("**" + html.escape(tarea["titulo"]) + "**")
+                            st.caption(tarea["detalle"])
+                            st.caption("Responsable: " + (tarea["asignado"] or "Sin asignar") +
+                                       " · Permanece hasta concluir la acción")
+                            c_doc, c_abrir = st.columns([1, 1], gap="small")
+                            pdf_url = ""
+                            if tarea["tipo"] == "ordinario":
+                                word_id = versiones.get((tarea["folio"], tarea["numero"], tarea["version"]), "")
+                                pdf_url = pdf_pareados.get((tarea["folio"], tarea["numero"], word_id), "")
+                            with c_doc:
+                                url = pdf_url or tarea["documento"]
+                                if url:
+                                    st.link_button("📄 Ver PDF" if pdf_url else "📄 Ver documento", url,
+                                                   use_container_width=True)
+                                else:
+                                    st.caption("Documento sin enlace")
+                            with c_abrir:
+                                if st.button("Ir a la revisión →" if tarea["etapa"] == "revision"
+                                             else "Atender pendiente →", key=f"setf_aviso_abrir_{token}",
+                                             use_container_width=True):
+                                    _setf_ir_a_accion(tarea)
+                            if pdf_url and tarea["documento"]:
+                                st.link_button("Abrir Word original ↗", tarea["documento"])
+            with tab_informativas:
+                try:
+                    eventos = _setf_notificaciones_actuales()
+                    leidas = _setf_leidas(identificador_sesion())
+                except Exception as exc:
+                    st.warning("No fue posible consultar avisos informativos: " +
+                               _mensaje_error_sheets(exc))
+                    eventos, leidas = [], set()
+                filtro = st.radio("Mostrar", ["No leídas", "Todas"],
+                                  horizontal=True, key="setf_aviso_filtro")
+                visibles = [e for e in eventos if e["id"] not in leidas] if filtro == "No leídas" else eventos
+                if not visibles:
+                    st.caption("No hay avisos informativos en esta categoría.")
+                for evento in visibles[:15]:
+                    token = hashlib.sha256(evento["id"].encode()).hexdigest()[:16]
+                    with st.container(border=True):
+                        st.markdown("**" + html.escape(evento["titulo"]) + "**")
+                        st.caption(evento["detalle"])
+                        c1, c2 = st.columns(2)
+                        with c1:
+                            if st.button("Ver módulo →", key="setf_info_ir_" + token,
+                                         use_container_width=True):
+                                navegar_a(evento["destino"])
+                        with c2:
+                            if evento["id"] not in leidas and st.button(
+                                    "Marcar leído", key="setf_info_leer_" + token,
+                                    use_container_width=True):
+                                _setf_marcar_leida(evento["id"])
+                                st.rerun()
 
 def _setf_barra_superior():
     """Cabecera SETF fidelizada al boceto: única franja con navegación nativa.
@@ -12310,6 +12538,26 @@ def _setf_barra_superior():
     .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button p,
     .st-key-setf_navbar [class*="st-key-setf_nav_ACTIVA_"] button span {color:#fff!important;}
 
+    /* El listado de tareas recibe un ancho útil, sin tocar la barra aprobada. */
+    [data-testid="stPopoverBody"]:has([class*="st-key-setf_campana_panel_v16"]) {
+        width:min(480px,calc(100vw - 24px))!important;
+        max-width:min(480px,calc(100vw - 24px))!important;
+        max-height:min(76vh,760px)!important;
+        overflow-y:auto!important;
+    }
+    [data-testid="stPopoverBody"]:has([class*="st-key-setf_campana_panel_v16"]) [data-testid="stVerticalBlock"] {
+        gap:.52rem!important;
+    }
+    @media(max-width:600px) {
+      [data-testid="stPopoverBody"]:has([class*="st-key-setf_campana_panel_v16"]) {
+        width:calc(100vw - 24px)!important;
+        max-width:calc(100vw - 24px)!important;
+      }
+    }
+    /* V16.0: campana directa con contador visible; no altera distribución. */
+    .st-key-setf_header_superior [data-testid="stPopover"] > button:has(p) {
+        transition:background .15s ease,border-color .15s ease;
+    }
     /* Campana y nombre a la derecha, separados por un filete como en el boceto. */
     .st-key-setf_header_superior [class*="st-key-setf_campana_toggle"] button,
     .st-key-setf_header_superior [data-testid="stPopover"] > button {
