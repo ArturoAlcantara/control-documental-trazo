@@ -18408,6 +18408,136 @@ _reuniones_dialogo_cancelar_v159 = (
 )
 
 
+# SETF · Contenido opcional de reuniones (sin servicios externos de IA).
+_REUNIONES_CONTENIDO_TITULO = "REUNIONES_APP_CONTENIDO"
+_REUNIONES_CONTENIDO_CABECERAS = [
+    "ID reunión", "Temas tratados", "Acuerdos y compromisos", "Participantes",
+    "Modificado por", "Modificado el",
+]
+
+
+def _reuniones_contenido_leer(libro):
+    hoja = _reuniones_hoja_auxiliar(libro, _REUNIONES_CONTENIDO_TITULO,
+                                    _REUNIONES_CONTENIDO_CABECERAS)
+    registros = {}
+    if hoja is not None:
+        for i, fila in enumerate(hoja.get_all_values()[1:], start=2):
+            datos = (list(fila) + [""] * 6)[:6]
+            clave = datos[0].strip()
+            if not clave:
+                continue
+            if clave in registros:
+                raise ValueError("Hay contenido duplicado para una reunión. Revisa REUNIONES_APP_CONTENIDO.")
+            registros[clave] = (i, datos)
+    return hoja, registros
+
+
+@st.cache_data(ttl=30, max_entries=4, show_spinner=False)
+def _reuniones_contenido_cache(libro_id):
+    # La autorización se verifica también ANTES de invocar esta caché.
+    _exigir_reuniones_setf()
+    if libro_id != _id_libro_minutas_setf():
+        raise PermissionError("Libro de reuniones no autorizado.")
+    libro, _ = _reuniones_hoja()
+    return _reuniones_contenido_leer(libro)[1]
+
+
+def _reuniones_guardar_contenido(original, anterior, temas, acuerdos, participantes):
+    _exigir_reuniones_setf()
+    campos = [str(x or "").strip() for x in (temas, acuerdos, participantes)]
+    if any(len(x) > limite for x, limite in zip(campos, (3000, 3000, 1500))):
+        raise ValueError("El contenido supera el límite de caracteres.")
+    if campos == (anterior[1:4] if anterior else ["", "", ""]):
+        return False
+    with _candado_minutas_instancia():
+        libro, ws = _reuniones_hoja()
+        _reuniones_verificar_no_eliminada(libro, original)
+        fila = int(original["fila"])
+        actuales = ws.get(f"A{fila}:G{fila}", value_render_option="FORMATTED_VALUE")
+        valores = (list(actuales[0]) + [""] * 7)[:7] if actuales else [""] * 7
+        if valores != original["datos"] or _reuniones_huella(valores) != original["huella"]:
+            raise ValueError("La reunión cambió. Actualiza antes de guardar el contenido.")
+        meta = original.get("meta")
+        reunion_id = original.get("id") or ""
+        if meta and meta.get("meta_fila"):
+            hoja_meta = _reuniones_hoja_auxiliar(libro, _REUNIONES_META_TITULO, _REUNIONES_META_CABECERAS)
+            if hoja_meta is None:
+                raise ValueError("No se encontró la identidad de la reunión.")
+            m = int(meta["meta_fila"])
+            actuales_meta = hoja_meta.get(f"A{m}:I{m}")
+            datos_meta = (list(actuales_meta[0]) + [""] * 9)[:9] if actuales_meta else [""] * 9
+            if datos_meta[:4] != [str(fila), original["huella"], original["estado"], reunion_id]:
+                raise ValueError("La identidad o el estado de la reunión cambió. Actualiza la página.")
+        hoja, registros = _reuniones_contenido_leer(libro)
+        existente = registros.get(reunion_id)
+        if (existente[1] if existente else None) != anterior:
+            raise ValueError("Otra persona actualizó el contenido. Actualiza antes de guardar.")
+        if not reunion_id:
+            reunion_id = secrets.token_hex(12)
+            _reuniones_guardar_metadata(libro, fila, original["huella"], original["estado"],
+                                         reunion_id, meta, cierre_automatico=bool(original.get("cierre_automatico")))
+            _reuniones_avisos_cacheadas.clear()
+        if hoja is None:
+            hoja = _reuniones_hoja_auxiliar(libro, _REUNIONES_CONTENIDO_TITULO,
+                                            _REUNIONES_CONTENIDO_CABECERAS, crear=True)
+        momento = _reuniones_ahora().isoformat(timespec="seconds")
+        nuevos = [reunion_id, *campos, identificador_sesion(), momento]
+        try:
+            if existente:
+                i = existente[0]
+                hoja.update(range_name=f"A{i}:F{i}", values=[nuevos], value_input_option="RAW")
+            else:
+                hoja.append_row(nuevos, value_input_option="RAW")
+        except Exception as exc:
+            raise RuntimeError("No se pudo confirmar el guardado. Comprueba el registro antes de reintentar.") from exc
+        finally:
+            _reuniones_contenido_cache.clear()
+        try:
+            _reuniones_registrar_historial(libro, reunion_id, fila, "Contenido de reunión",
+                dict(zip(_REUNIONES_CONTENIDO_CABECERAS[1:4], anterior[1:4] if anterior else ["", "", ""])),
+                dict(zip(_REUNIONES_CONTENIDO_CABECERAS[1:4], campos)))
+        except Exception as exc:
+            raise RuntimeError("El contenido se guardó, pero falló el historial. No repitas el guardado sin revisar.") from exc
+    return True
+
+
+def _reuniones_mostrar_contenido(r):
+    _exigir_reuniones_setf()
+    try:
+        registros = _reuniones_contenido_cache(_id_libro_minutas_setf())
+    except Exception:
+        st.caption("Contenido adicional temporalmente no disponible. Las demás acciones siguen habilitadas.")
+        return
+    entrada = registros.get(r.get("id") or "")
+    anterior = entrada[1] if entrada else None
+    temas, acuerdos, participantes = anterior[1:4] if anterior else ("", "", "")
+    for titulo, valor in (("Temas tratados", temas), ("Acuerdos y compromisos", acuerdos),
+                          ("Participantes", participantes)):
+        contenido = html.escape(valor or "Sin registrar")
+        clase = "" if valor else " vacio"
+        st.markdown(f'<div class="reun-admin-nota"><strong>{titulo}</strong>'
+                    f'<div class="reun-admin-nota-texto{clase}">{contenido}</div></div>', unsafe_allow_html=True)
+    if anterior:
+        st.caption(f"Última actualización: {anterior[4]} · {anterior[5]}")
+    revision = hashlib.sha256(json.dumps(anterior, ensure_ascii=False).encode()).hexdigest()[:12]
+    clave = f"{r.get('id') or r['fila']}_{r['huella'][:10]}_{revision}"
+    with st.expander("✎ Registrar o editar contenido (opcional)", expanded=False):
+        st.caption("Captura manual. No es necesario duplicar lo que ya figura en la minuta.")
+        with st.form(f"reun_admin_contenido_{clave}"):
+            t = st.text_area("Temas tratados", value=temas, max_chars=3000, height=95)
+            a = st.text_area("Acuerdos y compromisos", value=acuerdos, max_chars=3000, height=95)
+            p = st.text_area("Participantes", value=participantes, max_chars=1500, height=75)
+            guardar = st.form_submit_button("Guardar contenido", type="primary", use_container_width=True)
+        if guardar:
+            try:
+                cambiado = _reuniones_guardar_contenido(r, anterior, t, a, p)
+            except Exception as error:
+                st.error(str(error))
+            else:
+                st.session_state.reun_exito = "Contenido de reunión guardado." if cambiado else "No había cambios en el contenido."
+                st.rerun()
+
+
 def _modulo_reuniones_setf():
     _exigir_reuniones_setf()
     # El fondo de Reuniones se instala para TODO el módulo, no solo la tabla.
@@ -19582,6 +19712,26 @@ def _modulo_reuniones_setf():
         .reun-admin-dialog-resumen strong {font-size:16px;display:block;margin-bottom:7px;
           overflow-wrap:anywhere}
         .reun-admin-dialog-resumen span {color:#667786;font-size:12px}
+        /* Administración V16.3: jerarquía compacta y ficha documental. */
+        .st-key-reun_admin_lista,.st-key-reun_admin_detalle {padding:15px!important}
+        .st-key-reun_admin_lista [data-testid="stVerticalBlock"] {gap:.4rem!important}
+        [class*="st-key-reun_admin_registro_"] {margin:0!important;padding:8px 10px!important}
+        [class*="st-key-reun_admin_registro_"]:has(button:disabled) {border-left:4px solid #b98c47!important}
+        .reun-admin-ficha-asunto {margin:6px 0 10px;background:transparent;padding:0;color:#15374b}
+        .reun-admin-ficha-head {background:#faf7f0;border:1px solid #e7d8bc;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+        .reun-admin-ficha-head .reun-admin-ficha-titulo {margin:0 0 4px;font-size:10px}
+        .reun-admin-ficha-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;border:1px solid #e2e8eb;border-radius:10px;padding:5px 12px}
+        .reun-admin-ficha-cell {padding:9px 0;border-bottom:1px solid #edf0f1;min-width:0}
+        .reun-admin-ficha-cell small {display:block;color:#71828b;font-size:10px;font-weight:750;margin-bottom:3px}
+        .reun-admin-ficha-cell strong {display:block;color:#203e51;font-size:13px;overflow-wrap:anywhere;font-weight:750}
+        .reun-admin-ficha-cell.ancho {grid-column:1/-1;border-bottom:0}
+        .reun-admin-nota {padding:8px 0;border-bottom:1px solid #e7ecee}
+        .reun-admin-nota strong {font-size:13px;color:#203e51}
+        .reun-admin-nota-texto {font-size:12px;color:#425e6d;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+        .reun-admin-nota-texto.vacio {color:#788892;font-style:italic}
+        .reun-admin-minuta {display:flex;gap:10px;align-items:center;padding:10px 12px;background:#f7f9fa;border:1px solid #e0e7eb;border-radius:9px;font-size:12px;color:#244455}
+        .reun-admin-minuta .mini-icon {color:#a87934;font-size:20px}
+        .reun-admin-minuta a {color:#254c66;font-weight:750;text-decoration:underline;overflow-wrap:anywhere}
         @media(max-width:720px){.st-key-reun_admin_lista,.st-key-reun_admin_detalle {
           padding:12px!important}.reun-admin-dato {grid-template-columns:90px minmax(0,1fr)}}
         </style>
@@ -19606,7 +19756,7 @@ def _modulo_reuniones_setf():
             def _reun_admin_reiniciar_pagina():
                 st.session_state.reun_editar_pagina = 0
 
-            panel_lista, panel_detalle = st.columns([1.10, .90], gap="medium",
+            panel_lista, panel_detalle = st.columns([.93, 1.07], gap="medium",
                                                      vertical_alignment="top")
             with panel_lista:
                 with st.container(key="reun_admin_lista"):
@@ -19733,21 +19883,35 @@ def _modulo_reuniones_setf():
                     else:
                         fecha_texto = r["fecha"].strftime("%d/%m/%Y")
                         hora_texto = r["hora"].strftime("%H:%M") if r["hora"] else "Sin hora"
-                        st.markdown('<div class="reun-admin-ficha-titulo">Reunión seleccionada</div>'
-                                    f'<div class="reun-admin-ficha-asunto">{html.escape(r["asunto"] or "Sin asunto")}'
-                                    '</div>', unsafe_allow_html=True)
-                        for etiqueta, valor in (
-                            ("📅 Fecha", fecha_texto), ("◷ Hora", hora_texto),
-                            ("Responsable", r["responsable"] or "Sin asignar"),
-                            ("Ubicación", r["ubicacion"] or "Sin ubicación"),
-                            ("Estado", r["estado"]),
-                            ("Minuta", _reuniones_etiqueta_minuta(r)),
-                            ("Antecedente", r["antecedente"] or "Sin antecedente"),
+                        clase_r = clases_estado.get(r["estado"], "confirmar")
+                        st.markdown('<div class="reun-admin-ficha-head">'
+                                    '<div class="reun-admin-ficha-titulo">Reunión seleccionada</div>'
+                                    f'<div class="reun-admin-ficha-asunto">{html.escape(r["asunto"] or "Sin asunto")}</div>'
+                                    f'<span class="reun-admin-estado {clase_r}">{html.escape(r["estado"])}</span></div>',
+                                    unsafe_allow_html=True)
+                        celdas = []
+                        for etiqueta, valor, ancho in (
+                            ("Fecha", fecha_texto, False), ("Hora", hora_texto, False),
+                            ("Responsable", r["responsable"] or "Sin asignar", False),
+                            ("Ubicación", r["ubicacion"] or "Sin ubicación", False),
+                            ("Antecedente", r["antecedente"] or "Sin antecedente", True),
                         ):
-                            st.markdown('<div class="reun-admin-dato">'
-                                        f'<span class="campo">{html.escape(etiqueta)}</span>'
-                                        f'<span class="valor">{html.escape(valor)}</span></div>',
-                                        unsafe_allow_html=True)
+                            celdas.append(f'<div class="reun-admin-ficha-cell{" ancho" if ancho else ""}">'
+                                          f'<small>{html.escape(etiqueta)}</small><strong>{html.escape(valor)}</strong></div>')
+                        st.markdown('<div class="reun-admin-ficha-grid">' + "".join(celdas) + '</div>', unsafe_allow_html=True)
+                        st.markdown('<div class="reun-admin-separador"></div>', unsafe_allow_html=True)
+                        if not st.session_state.get("reun_editar_modo", False):
+                            _reuniones_mostrar_contenido(r)
+                        minuta_actual = r.get("minuta") or {}
+                        try:
+                            enlace_minuta = _url_minuta_segura(minuta_actual.get("enlace", ""))
+                        except ValueError:
+                            enlace_minuta = ""
+                        link_html = (f'<a href="{html.escape(enlace_minuta, quote=True)}" target="_blank" rel="noopener noreferrer">Abrir minuta</a>'
+                                     if enlace_minuta else 'Sin enlace registrado')
+                        st.markdown('<div class="reun-admin-minuta"><span class="mini-icon">▤</span><div>'
+                                    f'<strong>Minuta · {html.escape(_reuniones_etiqueta_minuta(r))}</strong><br>{link_html}</div></div>',
+                                    unsafe_allow_html=True)
                         st.markdown('<div class="reun-admin-separador"></div>', unsafe_allow_html=True)
                         if not st.session_state.get("reun_editar_modo", False):
                             st.markdown('<div class="reun-admin-acciones-titulo">Acciones</div>',
