@@ -16413,8 +16413,8 @@ def _modulo_minutas_setf():
         border-radius:18px!important;
         background:linear-gradient(150deg,rgba(255,255,255,.97),rgba(247,246,242,.96))!important;
         box-shadow:0 12px 30px rgba(22,46,62,.10)!important;
-        padding:19px 22px 23px!important;
-        margin:15px 0 21px!important;
+        padding:22px 24px 26px!important;
+        margin:16px 0 22px!important;overflow:hidden!important;
     }
     .setf-min-section-tag {font-size:10px;letter-spacing:2px;
         color:#A17A3F;font-weight:850;text-transform:uppercase;margin-bottom:5px;}
@@ -16437,7 +16437,7 @@ def _modulo_minutas_setf():
     }
     .st-key-setf_minutas_registro [data-testid="stForm"] {
         border:1px solid #DAE1E3!important;border-radius:12px!important;
-        background:#FCFCFA!important;padding:16px!important;
+        background:#FCFCFA!important;padding:18px!important;
     }
     .st-key-setf_minutas_registro input,
     .st-key-setf_minutas_registro textarea,
@@ -16516,12 +16516,12 @@ def _modulo_minutas_setf():
     .setf-min-item-text strong {font-size:14px;color:#153B50;overflow-wrap:anywhere;}
     .setf-min-item-text p {font-size:12px;color:#576F7E;margin:5px 0 0;line-height:1.5;}
     [class*="st-key-setf_minutas_item_"] [data-testid="stHorizontalBlock"] {
-        align-items:center!important;
+        align-items:flex-start!important;
     }
     [class*="st-key-setf_minutas_item_"] [data-testid="stLinkButton"] a {
         background:linear-gradient(110deg,#C88727,#D69D45)!important;
         color:#fff!important;border:1px solid #B7791E!important;
-        border-radius:10px!important;min-height:44px!important;
+        border-radius:10px!important;min-height:48px!important;
         font-weight:800!important;box-shadow:0 5px 12px rgba(155,92,22,.20)!important;
         display:flex!important;align-items:center!important;justify-content:center!important;
     }
@@ -16532,7 +16532,7 @@ def _modulo_minutas_setf():
     [class*="st-key-setf_minutas_item_"] [data-testid="stButton"] button:disabled {
         background:#F0F1F1!important;color:#84919A!important;
         border:1px solid #D9DEE2!important;border-radius:10px!important;
-        min-height:44px!important;
+        min-height:48px!important;
     }
     [class*="st-key-setf_minutas_vinculo_"] [data-testid="stExpander"] {
         border:1px solid #DBE2E4!important;border-radius:10px!important;
@@ -16548,7 +16548,7 @@ def _modulo_minutas_setf():
 
     /* Panel de información: reemplaza captions sueltos con un único bloque.
        Estilos locales utilizados sólo por _modulo_minutas_setf. */
-    .setf-min-info {margin:15px 0 18px!important;padding:16px 20px 15px!important;
+    .setf-min-info {margin:16px 0 20px!important;padding:20px 24px 20px!important;
         background:linear-gradient(120deg,rgba(251,248,242,.97),rgba(248,250,249,.97));
         border:1px solid #DDD1BE;border-left:4px solid #B99560;border-radius:14px;
         box-shadow:0 6px 20px rgba(23,48,62,.07);color:#24455A;}
@@ -16561,13 +16561,13 @@ def _modulo_minutas_setf():
         letter-spacing:1.7px;font-weight:850;line-height:1.5;}
     .setf-min-info-title {color:#19394B;font-weight:850;font-size:17px;line-height:1.35;}
     .setf-min-info-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-        gap:18px;padding-top:13px;}
-    .setf-min-info-block {display:flex;align-items:flex-start;gap:11px;min-width:0;}
+        gap:22px;padding-top:15px;}
+    .setf-min-info-block {display:flex;align-items:flex-start;gap:13px;min-width:0;min-height:110px;padding:4px 2px;}
     .setf-min-info-ico {display:flex;justify-content:center;align-items:center;
         flex:0 0 29px;height:29px;border-radius:8px;background:#E8EFF1;
         color:#3E6B80;font-size:11px;font-weight:850;}
-    .setf-min-info-name {font-size:14px;font-weight:800;color:#24475B;margin:2px 0 4px;}
-    .setf-min-info-block p {font-size:12.5px!important;line-height:1.6!important;
+    .setf-min-info-name {font-size:14px;font-weight:800;color:#24475B;margin:2px 0 6px;line-height:1.4;}
+    .setf-min-info-block p {font-size:12.8px!important;line-height:1.68!important;
         color:#516775!important;margin:0!important;}
     .setf-min-info-block strong {font-weight:800;color:#254E66;}
     .setf-min-info-note {margin-top:7px;padding:6px 9px;background:#F8EFE1;
@@ -16582,9 +16582,9 @@ def _modulo_minutas_setf():
     /* Pulido final de Minutas SETF: compacto y legible. */
     .st-key-cabecera_documental { margin-bottom:-38px!important; }
     .setf-min-hero { margin-top:0!important;margin-bottom:15px!important; }
-    .setf-min-kpi {min-height:145px!important;padding:17px 16px 17px 19px!important;gap:9px!important;}
-    .setf-min-kpi strong {font-size:clamp(14px,1.12vw,19px)!important;line-height:1.32!important;}
-    .setf-min-kpi span {font-size:12.5px!important;}
+    .setf-min-kpi {min-height:164px!important;padding:21px 19px 20px 21px!important;gap:12px!important;}
+    .setf-min-kpi strong {font-size:clamp(14px,1.1vw,19px)!important;line-height:1.42!important;}
+    .setf-min-kpi span {font-size:12.5px!important;line-height:1.5!important;}
     .setf-min-kpi-siguiente {
         border:2px solid #BB8D42!important;border-left:6px solid #D6A24D!important;
         background:linear-gradient(135deg,#183C51 0%,#27566C 100%)!important;
@@ -16620,16 +16620,16 @@ def _modulo_minutas_setf():
     .st-key-minutas_v8_barra_herramientas {
         border:1px solid #d6e1e4!important;border-left:4px solid #bd9555!important;
         border-radius:13px!important;background:linear-gradient(115deg,#fffdfa,#f4f8f9)!important;
-        padding:12px 16px!important;margin:10px 0 14px!important;
+        padding:15px 18px!important;margin:12px 0 16px!important;
         box-shadow:0 5px 16px rgba(23,52,71,.06)!important;
     }
     .min-v8-barra-titulo {font-size:15px;font-weight:850;color:#193c52;}
     .min-v8-barra-ayuda {font-size:11px;color:#647987;margin-top:3px;}
     [class*="st-key-min_v8_acciones_"] {border-top:1px solid #e0e7e9!important;
-        padding-top:9px!important;margin-top:8px!important;}
+        padding-top:12px!important;margin-top:10px!important;}
     [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button {
         border:1px solid #d3dfe3!important;background:#f7fafb!important;color:#27566d!important;
-        border-radius:9px!important;min-height:36px!important;font-size:12px!important;
+        border-radius:9px!important;min-height:40px!important;font-size:12px!important;
         font-weight:750!important;box-shadow:none!important;
     }
     [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button:hover {
@@ -16642,9 +16642,9 @@ def _modulo_minutas_setf():
         border:1px solid #d6e5ea!important;border-radius:8px!important;padding:4px 10px!important;
         margin-bottom:6px!important;}
     [class*="st-key-min_v8_checkbox_fila_"] label p {font-size:11px!important;font-weight:750!important;}
-    [class*="st-key-setf_minutas_item_"] {padding:12px 15px!important;margin:9px 0!important;}
-    [class*="st-key-setf_minutas_item_"] .setf-min-item-text strong {font-size:15px!important;}
-    [class*="st-key-setf_minutas_item_"] .setf-min-item-text p {font-size:12px!important;margin:4px 0!important;}
+    [class*="st-key-setf_minutas_item_"] {padding:18px 20px!important;margin:12px 0 14px!important;min-height:128px!important;}
+    [class*="st-key-setf_minutas_item_"] .setf-min-item-text strong {font-size:16px!important;line-height:1.4!important;}
+    [class*="st-key-setf_minutas_item_"] .setf-min-item-text p {font-size:12.8px!important;line-height:1.6!important;margin:6px 0!important;}
     @media(max-width:800px) {
         .st-key-minutas_v8_barra_herramientas {padding:10px!important;}
         [class*="st-key-min_v8_acciones_"] [data-testid="stPopover"] button {font-size:10px!important;padding:4px!important;}
@@ -16893,7 +16893,7 @@ def _modulo_minutas_setf():
             if modo_lote:
                 with st.container(key=f"min_v8_checkbox_fila_{hash_r}"):
                     st.checkbox("Seleccionar esta minuta", key=f"min_v8_sel_{hash_r}")
-            columna_datos, columna_accion = st.columns([4.5, 1.15], gap="medium", vertical_alignment="center")
+            columna_datos, columna_accion = st.columns([4.8, 1.2], gap="medium", vertical_alignment="top")
             with columna_datos:
                 st.markdown(f'<div class="setf-min-item-text"><strong>{titulo}</strong>'
                             f'<p>{asunto}</p><p>{fecha} · {proyecto} · {html.escape(r["tipo"])}</p></div>',
