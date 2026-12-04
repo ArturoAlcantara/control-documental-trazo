@@ -6888,6 +6888,8 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
     url = str(registro.get("URL", ""))
     drive_id = str(registro.get("Drive ID", ""))
     clave = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{folio}_{numero}")
+    if es_setf:
+        clave = hashlib.sha256(json.dumps([folio, numero, version], ensure_ascii=False).encode()).hexdigest()[:24]
 
     # Estilo exclusivo de esta pantalla. Mantiene el layout superior aprobado.
     # Se aplica después de los estilos históricos de la app para recuperar la
@@ -7436,13 +7438,18 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                     _botones_word_y_pdf(drive_id, nombre, f"tte_{folio}_{numero}_{version}",
                                         folio=folio, numero=numero, version=version)
 
+            if es_setf:
+                with st.container(key=f"tte_doc_relacionados_{clave}"):
+                    st.markdown('<div class="tte-section-bar"><span>▱</span> DOCUMENTACIÓN VINCULADA</div>', unsafe_allow_html=True)
+                    _documentos_relacionados_revision_tte(oficio_relacionado)
+
             # Historial compacto en tabla. Los archivos de una versión se consultan
             # solo si la Tte. pulsa "Abrir documento" en esa fila.
             with st.container(key=f"tte_historial_panel_{clave}"):
                 if not es_setf:
                     st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
                                 unsafe_allow_html=True)
-                with (st.expander("Historial de versiones · consultar documentos anteriores", expanded=False)
+                with (st.expander("Historial de versiones · consultar documentos anteriores", expanded=True)
                       if es_setf else nullcontext()):
                     try:
                         _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
@@ -7450,9 +7457,10 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                         st.warning("Historial temporalmente no disponible: " + _mensaje_error_sheets(error))
 
         with side_col:
-            with st.container(key=f"tte_doc_relacionados_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▱</span> DOCUMENTACIÓN VINCULADA</div>', unsafe_allow_html=True)
-                _documentos_relacionados_revision_tte(oficio_relacionado)
+            if not es_setf:
+                with st.container(key=f"tte_doc_relacionados_{clave}"):
+                    st.markdown('<div class="tte-section-bar"><span>▱</span> DOCUMENTACIÓN VINCULADA</div>', unsafe_allow_html=True)
+                    _documentos_relacionados_revision_tte(oficio_relacionado)
 
             with st.container(key=f"tte_meta_panel_{clave}"):
                 st.markdown('<div class="tte-section-bar"><span>▣</span> DATOS DEL EXPEDIENTE</div>', unsafe_allow_html=True)
@@ -7644,6 +7652,194 @@ def _resumen_revision_tte(ultimos, recibidos):
     return len(recibidos), len(versiones_recibidas), total_pendientes
 
 
+def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
+    """V16.9: un expediente activo, navegación lateral y mismos dictámenes."""
+    exigir_permiso_revision_final()
+    if _area_activa_validada() != "setf":
+        raise PermissionError("Esta vista pertenece a SETF.")
+
+    def identidad(r, tipo):
+        return (tipo, str(r.get("Folio", "")).strip(),
+                str(r.get("No. de oficio", "")).strip(),
+                int(r.get("Version") or 0) if tipo == "ordinario" else 0)
+
+    entradas = {}
+    for tipo, filas in (("ordinario", recibidos), ("directo", directos)):
+        for r in filas:
+            ident = identidad(r, tipo)
+            relacionado = oficios_actuales.get(ident[1:3])
+            entradas[ident] = (r, relacionado)
+    claves = list(entradas)
+    # La selección es de interfaz, no concede acceso. Se valida contra la cola real.
+    ksel = "setf_tte_activo_" + identificador_sesion()
+    anterior = st.session_state.get(ksel)
+    if not isinstance(anterior, tuple) or len(anterior) != 4:
+        anterior = None
+    # Al salir de una ficha, no se arrastra una confirmación ni una carga pendiente.
+    def cambiar_seleccion(nueva):
+        previa = st.session_state.get(ksel)
+        if previa != nueva and isinstance(previa, (tuple, list)) and len(previa) == 4:
+            tipo, folio, numero, version = previa
+            if tipo == "ordinario":
+                sufijo = hashlib.sha256(json.dumps([folio, numero, version], ensure_ascii=False).encode()).hexdigest()[:24]
+                prefijos = ("tte_dict_confirmacion_", "tte_decision_", "tte_observaciones_", "tte_word_devolucion_")
+            else:
+                sufijo = hashlib.sha256(f"{folio}|{numero}".encode()).hexdigest()[:12]
+                prefijos = ("directo_dict_pendiente_", "directo_decision_tte_", "directo_obs_", "directo_adj_tte_")
+            for prefijo in prefijos:
+                st.session_state.pop(prefijo + sufijo, None)
+        st.session_state[ksel] = nueva
+
+    foco = st.session_state.get("setf_aviso_enfoque")
+    foco = foco if isinstance(foco, dict) and foco.get("etapa") == "revision" else None
+    objetivo = None
+    if foco:
+        tipo = "directo" if foco.get("tipo") == "directo" else "ordinario"
+        objetivo = (tipo, str(foco.get("folio", "")).strip(),
+                    str(foco.get("numero", "")).strip(),
+                    0 if tipo == "directo" else int(foco.get("version") or 0))
+        # Conserva la comprobación de estado de las notificaciones V16.1.
+        if objetivo not in entradas or (tipo == "ordinario" and
+                str((entradas[objetivo][1] or {}).get("Estatus", "")).strip() != "En revisión"):
+            st.warning("El expediente de la notificación ya no está pendiente en esa versión o no se pudo comprobar su estado.")
+            if st.button("← Mostrar todas las revisiones", key="setf_aviso_quitar_enfoque_tte"):
+                st.session_state.pop("setf_aviso_enfoque", None)
+                st.session_state["tte_busqueda_revision"] = ""
+                st.rerun()
+            return
+        st.caption("🔔 Expediente abierto desde notificaciones. Puedes seleccionar otro en el menú.")
+        if st.button("← Mostrar todas las revisiones", key="setf_aviso_quitar_enfoque_tte"):
+            st.session_state.pop("setf_aviso_enfoque", None)
+            st.session_state["tte_busqueda_revision"] = ""
+            cambiar_seleccion(objetivo)
+            st.rerun()
+
+    if not claves:
+        cambiar_seleccion(None)
+        st.success("No hay oficios pendientes de su revisión.")
+        return
+
+    st.markdown(r"""<style>
+    /* V16.9 · Solo el espacio de revisión final SETF. Hereda la fuente del sistema. */
+    .stMainBlockContainer .st-key-setf_tte_workspace {width:100%!important;max-width:100%!important;min-width:0!important;}
+    .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {
+      display:grid!important;grid-template-columns:minmax(230px,1fr) minmax(0,3.7fr)!important;gap:18px!important;align-items:start!important;}
+    .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle)>[data-testid="stColumn"] {width:100%!important;min-width:0!important;max-width:100%!important;flex:none!important;}
+    .stMainBlockContainer .st-key-setf_tte_workspace .st-key-setf_tte_menu {box-sizing:border-box!important;min-width:0!important;background:#fff!important;border:1px solid #d5dfe4!important;border-radius:13px!important;padding:12px!important;box-shadow:0 5px 16px rgba(18,46,64,.07)!important;}
+    .st-key-setf_tte_menu .setf-tte-menu-head {background:linear-gradient(110deg,#0b2d48,#104767);color:#fff;border-radius:9px;padding:16px 14px;display:flex;align-items:center;gap:10px;line-height:1.4;font-weight:800;font-size:15px;overflow-wrap:anywhere;}
+    .st-key-setf_tte_menu .setf-tte-menu-head span {color:#e6c47f;font-size:20px;flex-shrink:0;}
+    .st-key-setf_tte_menu .setf-tte-menu-caption {color:#62798a;font-size:11.5px;line-height:1.5;padding:2px 3px 7px;}
+    .st-key-setf_tte_menu [data-testid="stExpander"] {border:0!important;box-shadow:none!important;background:transparent!important;}
+    .st-key-setf_tte_menu [data-testid="stExpander"] summary {padding:8px 4px!important;min-height:34px!important;}
+    .st-key-setf_tte_menu [data-testid="stTextInput"] input {min-height:40px!important;border-radius:8px!important;font-size:12px!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button {display:flex!important;align-items:flex-start!important;justify-content:flex-start!important;text-align:left!important;box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:100%!important;height:auto!important;min-height:94px!important;max-height:none!important;white-space:normal!important;overflow:visible!important;overflow-wrap:anywhere!important;padding:14px 13px!important;background:#f8fafb!important;color:#17394f!important;border:1px solid #d6e1e7!important;border-radius:10px!important;box-shadow:none!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button [data-testid="stMarkdownContainer"] {min-width:0!important;width:100%!important;max-width:100%!important;text-align:left!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button p {color:#17394f!important;white-space:normal!important;overflow-wrap:anywhere!important;word-break:normal!important;line-height:1.5!important;font-size:12px!important;margin:0 0 6px!important;text-align:left!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button strong {overflow-wrap:anywhere!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button p:last-child {margin:0!important;font-size:11px!important;color:#84632f!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_activo_"] button {background:#faf3e3!important;border:1.5px solid #bd9652!important;border-left:4px solid #bd9652!important;opacity:1!important;}
+    .stMainBlockContainer .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button:not(:disabled):hover {background:#f4f0e5!important;border-color:#b69a68!important;}
+    .stMainBlockContainer:has(.st-key-setf_tte_workspace) .tte-queue-header {background:linear-gradient(105deg,#0b2d48,#174b65)!important;border:1px solid #204b63!important;border-left:4px solid #c39947!important;color:#fff!important;min-height:0!important;height:auto!important;max-height:none!important;padding:20px 22px!important;}
+    .stMainBlockContainer:has(.st-key-setf_tte_workspace) .tte-queue-heading {color:#fff!important;}
+    .stMainBlockContainer:has(.st-key-setf_tte_workspace) .tte-queue-description {color:#e0eaf0!important;}
+    .stMainBlockContainer:has(.st-key-setf_tte_workspace) .tte-queue-eyebrow {color:#e6c47f!important;}
+    .stMainBlockContainer:has(.st-key-setf_tte_workspace) .tte-queue-rail {color:#d9e5ed!important;}
+    .st-key-setf_tte_detalle {min-width:0!important;max-width:100%!important;container-type:inline-size;container-name:setf-expediente;}
+    .st-key-setf_tte_detalle [data-testid="stColumn"],.st-key-setf_tte_detalle [data-testid="stVerticalBlock"],.st-key-setf_tte_detalle [data-testid="stMarkdown"] {min-width:0!important;max-width:100%!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head),.stMainBlockContainer .st-key-setf_tte_detalle div[class*="st-key-directo_tte_"] {box-sizing:border-box!important;margin:0!important;width:100%!important;max-width:100%!important;min-width:0!important;background:#fff!important;border:1.5px solid #bd9652!important;border-radius:15px!important;padding:16px!important;box-shadow:0 6px 20px rgba(20,46,65,.08)!important;height:auto!important;max-height:none!important;overflow:visible!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-unico-head {background:linear-gradient(115deg,#edf1f3,#e7ebee)!important;color:#17394f!important;border:1px solid #d6dfe4!important;padding:18px!important;gap:12px!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-unico-title {color:#12364c!important;font-size:clamp(19px,1.6vw,26px)!important;line-height:1.35!important;margin-bottom:8px!important;overflow-wrap:anywhere!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-unico-kicker {color:#9c7537!important;font-size:11px!important;margin-bottom:6px!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-unico-meta {color:#516b7a!important;font-size:12px!important;gap:5px 13px!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-unico-copy {flex:1 1 230px!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) :is(div[class*="st-key-tte_consulta_panel_"],div[class*="st-key-tte_historial_panel_"],div[class*="st-key-tte_doc_relacionados_"],div[class*="st-key-tte_meta_panel_"],div[class*="st-key-tte_dictamen_panel_"]) {background:#fff!important;border:1px solid #dce3e7!important;border-radius:11px!important;padding:13px!important;margin:0 0 7px!important;box-shadow:none!important;min-width:0!important;min-height:0!important;height:auto!important;max-height:none!important;overflow:visible!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-section-bar {background:linear-gradient(105deg,#f9f5ed,#f3eee3)!important;border:0!important;border-radius:7px!important;color:#17394f!important;padding:10px 11px!important;min-height:40px!important;margin:0 0 10px!important;line-height:1.5!important;overflow-wrap:anywhere!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-title .tte-process-label strong {color:#17394f!important;font-size:14px!important;line-height:1.4!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-title.dictamen-bar {background:linear-gradient(110deg,#0b2d48,#104767)!important;color:white!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .dictamen-bar .tte-process-label :is(strong,small) {color:white!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"] [class*="st-key-revision_formatos_"] {height:auto!important;max-height:none!important;min-width:0!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"] :is([data-testid="stButton"] button,[data-testid="stLinkButton"] a,[data-testid="stFormSubmitButton"] button) {height:auto!important;max-height:none!important;min-width:0!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"] :is([data-testid="stButton"] button p,[data-testid="stLinkButton"] a p,[data-testid="stFormSubmitButton"] button p) {white-space:normal!important;overflow-wrap:anywhere!important;line-height:1.45!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [class*="st-key-tte_dict_choice_"] button {min-height:64px!important;height:auto!important;max-height:none!important;padding:12px 8px!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [class*="st-key-tte_dict_choice_"] button::before {display:none!important;}
+    .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-meta-value {overflow-wrap:anywhere!important;line-height:1.5!important;}
+    @container setf-expediente (max-width:900px) {
+      .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) {flex-direction:column!important;gap:12px!important;}
+      .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) > [data-testid="stColumn"] {width:100%!important;flex:1 1 auto!important;}
+    }
+    .st-key-setf_tte_detalle [class*="st-key-tte_historial_panel_"] {container-type:inline-size;container-name:setf-historial;}
+    .stMainBlockContainer .st-key-setf_tte_detalle [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"],.stMainBlockContainer .st-key-setf_tte_detalle .tte-hist-tabla-cabecera {display:grid!important;grid-template-columns:minmax(0,.8fr) minmax(0,2.65fr) minmax(0,1.15fr) minmax(0,1.55fr) minmax(0,1.48fr)!important;gap:8px!important;align-items:center!important;}
+    .stMainBlockContainer .st-key-setf_tte_detalle [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {width:100%!important;min-width:0!important;}
+    .stMainBlockContainer .st-key-setf_tte_detalle .tte-hist-tabla-cabecera > span {min-width:0;overflow-wrap:anywhere;line-height:1.4;}
+    @container setf-historial (max-width:570px) {
+      .stMainBlockContainer .st-key-setf_tte_detalle .tte-hist-tabla-cabecera {display:none!important;}
+      .stMainBlockContainer .st-key-setf_tte_detalle [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"] {grid-template-columns:minmax(0,1fr) minmax(0,2fr)!important;}
+      .stMainBlockContainer .st-key-setf_tte_detalle [class*="st-key-tte_hist_fila_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {grid-column:1/-1;}
+    }
+    @container setf-expediente (max-width:520px) {
+      .st-key-setf_tte_detalle .tte-meta-grid {grid-template-columns:1fr!important;}
+      .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle div[class*="st-key-tte_expediente_"] .tte-timeline {grid-template-columns:1fr!important;}
+      .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_dict_choice_"]) {flex-direction:column!important;}
+      .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_dict_choice_"]) > [data-testid="stColumn"] {width:100%!important;flex:1 1 auto!important;}
+    }
+    @media(max-width:1000px) {
+      .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {grid-template-columns:minmax(0,1fr)!important;}
+    }
+    </style>""", unsafe_allow_html=True)
+
+    with st.container(key="setf_tte_workspace"):
+        menu, detalle = st.columns([1, 3.7], gap="medium", vertical_alignment="top")
+        with menu:
+            with st.container(key="setf_tte_menu"):
+                st.markdown(f'<div class="setf-tte-menu-head"><span>▤</span> Oficios por revisar ({len(claves)})</div>', unsafe_allow_html=True)
+                with st.expander("Consultar / ocultar lista", expanded=True):
+                    # La notificación valida su destino; el filtro no debe ocultarlo.
+                    if foco and anterior != objetivo and st.session_state.get("tte_busqueda_revision"):
+                        st.session_state["tte_busqueda_revision"] = ""
+                    buscar = st.text_input("Buscar oficio", placeholder="Folio, oficio o asunto…", key="tte_busqueda_revision", label_visibility="collapsed")
+                    termino = normalizar_texto(buscar.strip()) if buscar.strip() else ""
+                    visibles = []
+                    for ident, (r, relacionado) in entradas.items():
+                        asunto = str((relacionado or {}).get("Asunto") or r.get("Nombre") or "Sin asunto")
+                        texto = " ".join((ident[1], ident[2], asunto, str(r.get("Nombre", ""))))
+                        if not termino or termino in normalizar_texto(texto):
+                            visibles.append(ident)
+                    activo = objetivo if objetivo is not None else (anterior if anterior in visibles else (visibles[0] if visibles else None))
+                    cambiar_seleccion(activo)
+                    st.markdown(f'<div class="setf-tte-menu-caption">{len(visibles)} de {len(claves)} · Selecciona un oficio para revisar.</div>', unsafe_allow_html=True)
+                    if not visibles:
+                        st.caption("Sin coincidencias. Modifica la búsqueda.")
+                    if objetivo is not None and objetivo not in visibles:
+                        st.caption("El expediente de la notificación permanece abierto a la derecha.")
+                    for ident in visibles:
+                        r, relacionado = entradas[ident]
+                        asunto = str((relacionado or {}).get("Asunto") or r.get("Nombre") or "Sin asunto")
+                        def etiqueta_segura(valor):
+                            return re.sub(r'([\\`*_{}\[\]()#+!|<>~])', r'\\\1', " ".join(str(valor).split()))
+                        elegido = ident == activo
+                        codigo = hashlib.sha256(json.dumps(ident, ensure_ascii=False).encode()).hexdigest()[:24]
+                        version = f"V{ident[3]:02d}" if ident[0] == "ordinario" else "Trámite directo"
+                        etiqueta = (f"**{etiqueta_segura(ident[2] or 'Sin número')}**\n\n"
+                                    f"{etiqueta_segura(asunto)}\n\n"
+                                    f"{'✓ ' if elegido else ''}Folio {etiqueta_segura(ident[1] or '—')} · {version} · Revisión de la Tte.")
+                        if st.button(etiqueta, key=f"setf_tte_elegir_{'activo_' if elegido else 'otro_'}{codigo}",
+                                     use_container_width=True, disabled=elegido):
+                            cambiar_seleccion(ident)
+                            st.session_state.pop("setf_aviso_enfoque", None)
+                            st.rerun()
+        with detalle:
+            with st.container(key="setf_tte_detalle"):
+                if activo is None:
+                    st.info("Selecciona un oficio del menú para consultar el expediente.")
+                else:
+                    r, relacionado = entradas[activo]
+                    if activo[0] == "directo":
+                        # Reutiliza las validaciones y acciones originales, solo para el seleccionado.
+                        _panel_tramites_directos_tte(enfoque={"tipo": "directo", "folio": activo[1], "numero": activo[2]})
+                    else:
+                        _panel_revision_tte(r, relacionado, posicion=claves.index(activo)+1, total_visibles=len(claves))
+
+
 def _bandeja_borradores_compartida():
     """Bandeja operativa con acciones para cada revisor."""
     if not puede_realizar_revision_final():
@@ -7687,6 +7883,7 @@ def _bandeja_borradores_compartida():
         # Tres indicadores para la Tte. basados en registros y bitácora reales.
         por_revisar, recibidos_semana, pendientes_totales = _resumen_revision_tte(ultimos, recibidos)
         oficios_actuales = {}  # Reutilizada por las tarjetas y por la cuenta de la Tte.
+        directos_en_revision = []
         try:
             oficios_actuales = {(str(x.get("Folio", "")).strip(),
                                  str(x.get("No. de oficio", "")).strip()): x
@@ -7786,6 +7983,9 @@ def _bandeja_borradores_compartida():
             )
         if recibidos_semana is None:
             st.caption("El dato semanal no está disponible: no se pudo consultar la bitácora.")
+        if _area_activa_validada() == "setf":
+            _setf_centro_autorizaciones(recibidos, oficios_actuales, directos_en_revision)
+            return
         # V16.1: abrir exactamente la revisión elegida desde la campana.
         foco = st.session_state.get("setf_aviso_enfoque")
         foco_revision = (foco if isinstance(foco, dict) and foco.get("etapa") == "revision"
