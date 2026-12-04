@@ -2991,8 +2991,9 @@ def _botones_word_y_pdf(drive_id, nombre, clave, *, folio, numero, version, vist
             with st.container(key=f"setf_tte_archivo_{base}_{sufijo}"):
                 c_nombre, c_descarga = st.columns([2.5, 1.25], gap="small", vertical_alignment="center")
                 with c_nombre:
-                    etiqueta_archivo = nombre_word if sufijo == "word" else "PDF original de la versión"
-                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span>{"W" if sufijo == "word" else "PDF"}</span><div><strong>{html.escape(etiqueta_archivo)}</strong><small>V{int(version):02d} · .{extension}</small></div></div>', unsafe_allow_html=True)
+                    etiqueta_archivo = "Word editable" if sufijo == "word" else "PDF original"
+                    detalle_archivo = nombre_word if sufijo == "word" else "Documento aportado para esta versión"
+                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span aria-hidden="true">{"W" if sufijo == "word" else "PDF"}</span><div><strong>{etiqueta_archivo}</strong><div class="setf15-file-name">{html.escape(detalle_archivo)}</div><small>V{int(version):02d} · .{extension}</small></div></div>', unsafe_allow_html=True)
                 with c_descarga:
                     if key_datos in st.session_state:
                         st.download_button(f"↓ Descargar {formato}", data=st.session_state[key_datos],
@@ -7478,8 +7479,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
         if es_setf:
             asunto = str((oficio_relacionado or {}).get("Asunto") or "").strip()
             titulo = asunto or numero or "Oficio sin asunto registrado"
-            orden_visual = (f"OFICIO {posicion:02d} DE {total_visibles:02d} · REVISIÓN DOCUMENTAL"
-                            if posicion is not None and total_visibles else "OFICIO · REVISIÓN DOCUMENTAL")
+            orden_visual = "EXPEDIENTE · REVISIÓN DOCUMENTAL"
             datos_cabecera = [("Folio", folio or "Sin folio"), ("Oficio", numero or "Sin número"),
                               ("Versión", f"V{version:02d}"), ("Responsable", str((oficio_relacionado or {}).get("Responsable") or "Sin asignar"))]
             meta_html = "".join(f'<span>{html.escape(k)}: <b>{html.escape(v)}</b></span>' for k, v in datos_cabecera)
@@ -7487,8 +7487,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                 '<div class="tte-unico-head setf12-head"><span class="setf12-head-icon" aria-hidden="true">▤</span><div class="tte-unico-copy">'
                 f'<div class="tte-unico-kicker">{orden_visual}</div>'
                 f'<div class="tte-unico-title">{html.escape(titulo)}</div>'
-                f'<div class="tte-unico-meta">{meta_html}</div></div>'
-                '<div class="tte-unico-state"><small>Estado actual · etapa 2 de 3</small>● Revisión de la Tte.</div></div>',
+                f'<div class="tte-unico-meta">{meta_html}</div></div></div>',
                 unsafe_allow_html=True,
             )
         else:
@@ -7503,11 +7502,18 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                 '<strong>Revisión de la Tte.</strong></div></div>',
                 unsafe_allow_html=True,
             )
-        st.markdown('''<div class="tte-timeline">
-            <div class="tte-step done"><span>✓</span> 1. Borrador recibido</div>
-            <div class="tte-step current"><span>2</span> Revisión de la Tte.</div>
-            <div class="tte-step"><span>3</span> Firma externa</div>
-        </div>''', unsafe_allow_html=True)
+        if es_setf:
+            st.markdown('''<div class="setf15-progress" aria-label="Estado del expediente: revisión de la Tte., etapa 2 de 3">
+                <div class="setf15-progress-step done"><span class="setf15-step-icon" aria-hidden="true">✓</span><div><strong>Borrador recibido</strong><small>Completado</small></div></div>
+                <div class="setf15-progress-step current" aria-current="step"><span class="setf15-step-icon" aria-hidden="true">2</span><div><strong>Revisión de la Tte.</strong><small>Estado actual</small></div></div>
+                <div class="setf15-progress-step pending"><span class="setf15-step-icon" aria-hidden="true">3</span><div><strong>Firma externa</strong><small>Pendiente</small></div></div>
+            </div>''', unsafe_allow_html=True)
+        else:
+            st.markdown('''<div class="tte-timeline">
+                <div class="tte-step done"><span>✓</span> 1. Borrador recibido</div>
+                <div class="tte-step current"><span>2</span> Revisión de la Tte.</div>
+                <div class="tte-step"><span>3</span> Firma externa</div>
+            </div>''', unsafe_allow_html=True)
 
         # Dentro de la etapa institucional 2/3 hay dos acciones de trabajo.
         # Esta guía visual no dispara consultas ni cambia el flujo documental.
@@ -7608,8 +7614,10 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                 )
             with st.container(key=f"tte_dictamen_panel_{clave}"):
                 if es_setf:
-                    st.markdown('<div class="setf12-section setf12-dictamen"><span aria-hidden="true">✓</span> Dictamen de revisión</div>', unsafe_allow_html=True)
-                    st.markdown('<div class="setf12-help">Selecciona la resolución. Se registrará únicamente al confirmar.</div>', unsafe_allow_html=True)
+                    # Un único bloque HTML en flujo normal: la ayuda no puede
+                    # quedar debajo de una cabecera de otro widget Markdown.
+                    st.markdown('<div class="setf16-dict-intro"><div class="setf12-section setf12-dictamen"><span aria-hidden="true">✓</span> Dictamen de revisión</div>'
+                                '<p class="setf12-help">Selecciona la resolución. Se registrará únicamente al confirmar.</p></div>', unsafe_allow_html=True)
                 else:
                     st.markdown(
                         '<div class="tte-section-bar tte-process-title dictamen-bar">'
@@ -7727,7 +7735,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
         if es_setf:
             st.markdown(
                 '<div class="tte-unico-footer"><strong>Fin del expediente</strong>'
-                f'<span>Folio {html.escape(folio or "Sin folio")} · V{version:02d}</span></div>',
+                f'<span>Folio {html.escape(folio or "Sin folio")} · V{version:02d} · Interfaz 16.16</span></div>',
                 unsafe_allow_html=True,
             )
         else:
@@ -8312,13 +8320,119 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
 .st-key-setf_tte_workspace a.setf13-version-open svg {width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
 .st-key-setf_tte_workspace a.setf13-version-open:hover {background:#e9f1f6;border-color:#7f9caf;}
 .st-key-setf_tte_workspace a.setf13-version-open:focus-visible {outline:2px solid #52798e;outline-offset:2px;}
+
+/* V16.15 · Espaciado real y jerarquía visual en el Centro de autorizaciones SETF.
+   Prevalece sobre los estilos heredados; no modifica el tema de otros módulos. */
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) :is([data-testid="stVerticalBlock"], [data-testid="stVerticalBlockBorderWrapper"]) {min-width:0!important;max-width:100%!important;gap:12px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] {flex-shrink:0!important;min-width:0!important;height:auto!important;max-height:none!important;margin-block:0!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stMarkdown"] {min-width:0!important;height:auto!important;max-height:none!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stMarkdownContainer"] {min-width:0!important;max-width:100%!important;height:auto!important;max-height:none!important;overflow-wrap:anywhere;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu {box-sizing:border-box!important;padding:14px!important;gap:12px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button {padding:14px 12px!important;min-height:92px!important;max-height:none!important;height:auto!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button [data-testid="stMarkdownContainer"] {background:transparent!important;box-shadow:none!important;padding:0!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button p {line-height:1.5!important;margin:0 0 6px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button p:last-child {margin:0!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_activo_"] button {background:#fbf4e5!important;border:1.5px solid #bf9b54!important;opacity:1!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) {padding:16px!important;gap:14px!important;box-sizing:border-box!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-head {padding:17px 18px!important;gap:14px!important;margin:0!important;box-sizing:border-box!important;align-items:flex-start!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-copy {flex:1 1 200px!important;min-width:0!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-title {font-size:24px!important;line-height:1.35!important;margin:4px 0 10px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-meta {display:flex!important;flex-wrap:wrap!important;gap:5px 16px!important;line-height:1.6!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-meta span {overflow-wrap:anywhere!important;min-width:0!important;max-width:100%!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;box-sizing:border-box;margin:4px 0 2px;padding:0;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step {display:flex;align-items:center;gap:10px;padding:11px 12px;min-width:0;min-height:62px;box-sizing:border-box;border:1px solid #d9e2e7;border-radius:10px;background:#f3f5f7;color:#586c79;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step>div {min-width:0;overflow-wrap:anywhere;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step strong {display:block;color:inherit!important;font-size:13px;line-height:1.4;font-weight:800;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step small {display:block;color:inherit!important;font-size:11.5px;line-height:1.45;margin-top:3px;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-step-icon {display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border-radius:50%;background:#e0e6ea;font-weight:800;font-size:13px;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step.done {background:#edf5ef;border-color:#c5ddcc;color:#2f694b;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step.done .setf15-step-icon {background:#387f56;color:#fff;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step.current {background:#fff5de;border:1.5px solid #be9650;color:#76541e;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step.current .setf15-step-icon {background:#ad8239;color:white;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"]) {padding:13px!important;gap:12px!important;margin:0!important;min-width:0!important;box-sizing:border-box!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is(.setf12-section,.setf13-heading) {padding:11px 13px!important;min-height:44px!important;height:auto!important;line-height:1.45!important;margin:0 0 5px!important;box-sizing:border-box!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-help {font-size:12px!important;line-height:1.6!important;margin:3px 0 6px!important;position:static!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_doc_principal_"] {padding:0!important;gap:10px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] {container-type:inline-size;container-name:setf15-file;min-width:0!important;padding:12px!important;gap:9px!important;min-height:0!important;height:auto!important;box-sizing:border-box!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"] {display:grid!important;grid-template-columns:minmax(0,1fr) minmax(125px,36%)!important;gap:12px!important;align-items:center!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"]>[data-testid="stColumn"] {width:100%!important;min-width:0!important;max-width:100%!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type {gap:10px!important;align-items:center!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type>span {width:34px;height:38px;flex:0 0 34px;border-radius:8px;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type strong {font-size:14px!important;line-height:1.45!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-file-name {font-size:12px;line-height:1.5;color:#405e70;margin:3px 0;overflow-wrap:anywhere;white-space:normal;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type small {margin-top:3px;line-height:1.5!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button) {min-height:44px!important;padding:9px 10px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked {gap:13px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked-row {padding:12px!important;gap:10px 12px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version {padding-bottom:13px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version:last-child {padding-bottom:0!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version-card {padding:11px 12px!important;gap:9px 12px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version-label {margin-bottom:7px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] {padding:3px 0 0!important;gap:10px!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] [data-testid="stWidgetLabel"] p {line-height:1.5!important;white-space:normal!important;}
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dict_choice_"] button {min-height:48px!important;line-height:1.45!important;}
+@container setf15-file (max-width:350px) {
+ :is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"] {grid-template-columns:minmax(0,1fr)!important;}
+}
+@container setf-expediente (max-width:580px) {
+ :is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress {grid-template-columns:1fr;gap:7px;}
+ :is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step {min-height:0;}
+}
+
+:is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace)[data-testid="stVerticalBlock"] {gap:12px!important;}
+/* V16.16 · Separación estructural, solamente expediente ordinario SETF. */
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head), :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu { box-sizing:border-box!important; padding:16px!important; height:auto!important; min-height:0!important; max-height:none!important; overflow:visible!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head)[data-testid="stVerticalBlock"], :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stVerticalBlock"] { display:flex!important; flex-direction:column!important; gap:14px!important; row-gap:14px!important; min-width:0!important; max-width:100%!important; height:auto!important; max-height:none!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stVerticalBlock"] > :is([data-testid="stElementContainer"],.stElementContainer,.element-container), :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head)[data-testid="stVerticalBlock"] > :is([data-testid="stElementContainer"],.stElementContainer,.element-container) { flex:0 0 auto!important; min-width:0!important; min-height:auto!important; height:auto!important; max-height:none!important; margin:0!important; box-sizing:border-box!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([data-testid="stMarkdown"],[data-testid="stMarkdownContainer"]) { min-width:0!important; max-width:100%!important; height:auto!important; max-height:none!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu[data-testid="stVerticalBlock"], :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu [data-testid="stVerticalBlock"] { display:flex!important; flex-direction:column!important; gap:14px!important; row-gap:14px!important; min-width:0!important; max-width:100%!important; height:auto!important; max-height:none!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu [data-testid="stVerticalBlock"] > :is([data-testid="stElementContainer"],.stElementContainer,.element-container), :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu[data-testid="stVerticalBlock"] > :is([data-testid="stElementContainer"],.stElementContainer,.element-container) { flex:0 0 auto!important; min-width:0!important; min-height:auto!important; height:auto!important; max-height:none!important; margin:0!important; box-sizing:border-box!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu :is([data-testid="stMarkdown"],[data-testid="stMarkdownContainer"]) { min-width:0!important; max-width:100%!important; height:auto!important; max-height:none!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"]) { box-sizing:border-box!important; padding:14px!important; margin:0!important; min-width:0!important; min-height:0!important; height:auto!important; max-height:none!important; overflow:visible!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"])[data-testid="stVerticalBlock"], :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"]) [data-testid="stVerticalBlock"] { gap:12px!important; row-gap:12px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is(.setf12-head,.setf15-progress,.setf12-section,.setf13-heading,.setf16-dict-intro,.tte-meta-grid,.setf13-linked,.setf13-history) { box-sizing:border-box!important; max-width:100%!important; min-width:0!important; height:auto!important; max-height:none!important; position:relative!important; inset:auto!important; transform:none!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-head { margin:0!important; padding:16px 18px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress { margin:0!important; padding:2px 0!important; gap:12px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress-step { min-height:64px!important; height:auto!important; padding:11px 12px!important; line-height:1.5!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is(.setf12-section,.setf13-heading) { margin:0!important; padding:12px 14px!important; min-height:44px!important; height:auto!important; line-height:1.5!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf16-dict-intro { display:grid!important; grid-template-columns:minmax(0,1fr); gap:12px!important; padding:0 0 2px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-help { display:block!important; margin:0!important; padding:2px 2px 4px!important; font-size:12px!important; line-height:1.6!important; white-space:normal!important; overflow-wrap:anywhere!important; position:static!important; transform:none!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-grid { gap:8px 12px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-field { padding:10px 6px!important; min-height:0!important; height:auto!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-value { overflow-wrap:anywhere!important; line-height:1.5!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] { box-sizing:border-box!important; padding:12px!important; min-height:0!important; height:auto!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type { gap:10px!important; align-items:flex-start!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type > div { min-width:0!important; flex:1 1 auto!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-file-name { line-height:1.55!important; margin:5px 0!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked { gap:14px!important; padding:0!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked-group { gap:9px!important; padding-block:3px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked-group+.setf13-linked-group { padding-top:13px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version-card, :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-linked-row { padding:12px!important; gap:10px 12px!important; height:auto!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version-label { margin-bottom:7px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version { padding-bottom:14px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf13-version:last-child { padding-bottom:0!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] [data-testid="stForm"] { padding:0!important; margin:0!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] [data-testid="stWidgetLabel"] { min-height:0!important; height:auto!important; margin-bottom:4px!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] [data-testid="stWidgetLabel"] p { line-height:1.5!important; white-space:normal!important; overflow-wrap:anywhere!important; margin:0!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dict_choice_"] button { min-height:48px!important; height:auto!important; padding:10px 8px!important; white-space:normal!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dict_choice_"] button p { line-height:1.45!important; white-space:normal!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button :is([data-testid="stMarkdownContainer"],p) { background:transparent!important; box-shadow:none!important; white-space:normal!important; overflow-wrap:anywhere!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button { min-height:100px!important; padding:14px 12px!important; height:auto!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_menu):has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_detalle) { display:grid!important; grid-template-columns:minmax(210px,22%) minmax(0,1fr)!important; gap:16px!important; align-items:start!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_consulta_panel_"]):has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_dictamen_panel_"]) { display:grid!important; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)!important; gap:16px!important; align-items:start!important; }
+:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_menu):has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_detalle) > :is([data-testid="stColumn"],[data-testid="column"]), :is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_consulta_panel_"]):has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_dictamen_panel_"]) > :is([data-testid="stColumn"],[data-testid="column"]) { min-width:0!important; max-width:100%!important; width:100%!important; flex:none!important; }
+@container setf12-workspace (max-width:850px) {:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_menu):has(> :is([data-testid="stColumn"],[data-testid="column"]) .st-key-setf_tte_detalle) {grid-template-columns:minmax(0,1fr)!important;} }
+@container setf-expediente (max-width:820px) {:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_consulta_panel_"]):has(> :is([data-testid="stColumn"],[data-testid="column"]) [class*="st-key-tte_dictamen_panel_"]) {grid-template-columns:minmax(0,1fr)!important;} }
+@container setf-expediente (max-width:580px) {:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf15-progress {grid-template-columns:minmax(0,1fr)!important;} }
+@container setf15-file (max-width:350px) {:is(#setf1616-layout,.st-key-setf_tte_workspace):is(#setf-v1615-reservado,.st-key-setf_tte_workspace):is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"] {grid-template-columns:minmax(0,1fr)!important;} }
+
     </style>""", unsafe_allow_html=True)
 
     with st.container(key="setf_tte_workspace"):
         menu, detalle = st.columns([1, 3.7], gap="small", vertical_alignment="top")
         with menu:
             with st.container(key="setf_tte_menu"):
-                st.markdown(f'<div class="setf-tte-menu-head"><span>▤</span> Oficios por revisar ({len(claves)})</div>', unsafe_allow_html=True)
+                st.markdown('<div class="setf-tte-menu-head"><span aria-hidden="true">▤</span> Seleccionar oficio</div>', unsafe_allow_html=True)
                 # La notificación valida su destino; el filtro no debe ocultarlo.
                 if foco and anterior != objetivo and st.session_state.get("tte_busqueda_revision"):
                     st.session_state["tte_busqueda_revision"] = ""
@@ -8332,7 +8446,8 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
                         visibles.append(ident)
                 activo = objetivo if objetivo is not None else (anterior if anterior in visibles else (visibles[0] if visibles else None))
                 cambiar_seleccion(activo)
-                st.markdown(f'<div class="setf-tte-menu-caption">{len(visibles)} de {len(claves)} oficios</div>', unsafe_allow_html=True)
+                if termino and len(visibles) != len(claves):
+                    st.markdown(f'<div class="setf-tte-menu-caption">{len(visibles)} de {len(claves)} coincidencias</div>', unsafe_allow_html=True)
                 if not visibles:
                     st.caption("Sin coincidencias. Modifica la búsqueda.")
                 if objetivo is not None and objetivo not in visibles:
@@ -8347,7 +8462,7 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
                     version = f"V{ident[3]:02d}" if ident[0] == "ordinario" else "Trámite directo"
                     etiqueta = (f"**{etiqueta_segura(ident[2] or 'Sin número')}**\n\n"
                                 f"{etiqueta_segura(asunto)}\n\n"
-                                f"{'✓ ' if elegido else ''}Folio {etiqueta_segura(ident[1] or '—')} · {version} · Revisión de la Tte.")
+                                f"{'✓ ' if elegido else ''}Folio {etiqueta_segura(ident[1] or '—')} · {version}")
                     if st.button(etiqueta, key=f"setf_tte_elegir_{'activo_' if elegido else 'otro_'}{codigo}",
                                  use_container_width=True, disabled=elegido):
                         cambiar_seleccion(ident)
@@ -8500,11 +8615,14 @@ def _bandeja_borradores_compartida():
                 unsafe_allow_html=True,
             )
         with m3:
+            es_resumen_setf = _area_activa_validada() == "setf"
+            valor_total = pendientes_totales - por_revisar if es_resumen_setf else pendientes_totales
+            etiqueta_total = "Autorizados o en firma" if es_resumen_setf else "Pendientes totales (firma/revisión)"
             st.markdown(
                 '<div class="tte-summary-card tte-summary-card--total">'
                 '<span class="tte-summary-icon">✓</span>'
-                f'<div class="tte-summary-value">{pendientes_totales:02d}</div>'
-                '<div class="tte-summary-label">Pendientes totales (firma/revisión)</div></div>',
+                f'<div class="tte-summary-value">{valor_total:02d}</div>'
+                f'<div class="tte-summary-label">{etiqueta_total}</div></div>',
                 unsafe_allow_html=True,
             )
         if recibidos_semana is None:
