@@ -6874,10 +6874,12 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
     )
 
 
-def _panel_revision_tte(registro, oficio_relacionado=None):
+def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, total_visibles=None):
     """Vista ligera exclusiva para la Tte.; conserva el flujo de Sheets/Drive."""
     import html
+    from contextlib import nullcontext
 
+    es_setf = _area_activa_validada() == "setf"
     folio = str(registro.get("Folio", "")).strip()
     numero = str(registro.get("No. de oficio", "")).strip()
     version = int(registro.get("Version") or 0)
@@ -7272,19 +7274,107 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
     }
     </style>""", unsafe_allow_html=True)
 
+
+    if es_setf:
+        # V16.8: una sola unidad visual por oficio, no por versión ni archivo.
+        # Los estilos requieren la marca SETF dentro del contenedor original.
+        st.markdown(r"""<style>
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) {
+          box-sizing:border-box!important;width:100%!important;max-width:1760px!important;
+          margin:22px auto 34px!important;padding:22px!important;
+          background:#fff!important;border:2px solid #23465d!important;
+          border-left:6px solid #bf9652!important;border-radius:18px!important;
+          box-shadow:0 8px 24px rgba(15,44,64,.10)!important;
+          height:auto!important;max-height:none!important;overflow:visible!important;min-width:0!important;
+        }
+        .tte-unico-head {box-sizing:border-box;display:flex;align-items:flex-start;justify-content:space-between;
+          flex-wrap:wrap;gap:16px 24px;padding:23px 25px;border-radius:12px;
+          background:linear-gradient(115deg,#0b2c43,#174b65);color:#fff;margin:0 0 8px;
+          min-width:0;overflow-wrap:anywhere;}
+        .tte-unico-copy {flex:1 1 360px;min-width:0;max-width:100%;}
+        .tte-unico-kicker {font-size:12px;line-height:1.5;letter-spacing:1.2px;color:#f0cc86;font-weight:800;margin-bottom:10px;}
+        .tte-unico-title {font-size:clamp(20px,1.9vw,29px);font-weight:800;color:#fff;line-height:1.35;margin:0 0 12px;}
+        .tte-unico-meta {display:flex;flex-wrap:wrap;gap:8px 18px;color:#e0ebf3;font-size:13px;line-height:1.55;}
+        .tte-unico-meta span {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+        .tte-unico-state {flex:0 1 auto;min-width:0;max-width:100%;border:1px solid #d4b477;background:#fff7e4;
+          color:#594019;border-radius:9px;padding:11px 15px;font-size:13px;font-weight:800;line-height:1.5;}
+        .tte-unico-state small {display:block;color:#88652d;font-size:10px;letter-spacing:.7px;margin-bottom:3px;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-timeline {
+          margin:0 0 15px!important;padding:5px 0 12px!important;border-bottom:1px solid #dfe7eb!important;gap:10px!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-step {
+          height:auto!important;min-height:48px!important;max-height:none!important;margin:0!important;
+          padding:10px 13px!important;white-space:normal!important;line-height:1.4!important;overflow-wrap:anywhere!important;}
+        /* La guía de dos pasos se conserva para DG; en SETF los propios títulos identifican los pasos. */
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-two-step-flow {display:none!important;}
+        /* Las subsecciones son partes de una ficha, no tarjetas independientes. */
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) :is(div[class*="st-key-tte_consulta_panel_"],div[class*="st-key-tte_historial_panel_"],div[class*="st-key-tte_doc_relacionados_"],div[class*="st-key-tte_meta_panel_"]) {
+          background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;
+          padding:4px 0 18px!important;margin:0 0 9px!important;border-bottom:1px solid #dfe6ea!important;
+          height:auto!important;max-height:none!important;min-width:0!important;overflow:visible!important;
+        }
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-section-bar {
+          background:transparent!important;border:0!important;border-bottom:1px solid #dce5eb!important;
+          border-radius:0!important;color:#173a50!important;font-size:14px!important;box-shadow:none!important;
+          padding:9px 0 11px!important;margin:0 0 10px!important;min-height:0!important;height:auto!important;
+          max-height:none!important;line-height:1.45!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-section-bar:not(.tte-process-title) span {color:#a47c38!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-title .tte-process-label strong {color:#173a50!important;font-size:16px!important;line-height:1.4!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-title .tte-process-label small {color:#8a6b37!important;line-height:1.45!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-title .tte-process-index {background:#e9d9b7!important;color:#15394e!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) div[class*="st-key-tte_dictamen_panel_"] {
+          background:#f9faf8!important;border:1px solid #d6c49f!important;border-radius:12px!important;
+          padding:18px!important;margin:4px 0 0!important;box-shadow:none!important;
+          height:auto!important;max-height:none!important;min-width:0!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-document-line {flex-wrap:wrap!important;height:auto!important;max-height:none!important;min-width:0!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-meta-field {min-width:0!important;height:auto!important;padding:12px 9px!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) :is(.tte-meta-value,.tte-hist-celda,.tte-document-line small,.tte-section-intro,.tte-review-instruction) {
+          white-space:normal!important;overflow-wrap:anywhere!important;max-width:100%!important;line-height:1.5!important;}
+        .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stExpander"] summary p {white-space:normal!important;overflow-wrap:anywhere!important;line-height:1.5!important;}
+        .tte-unico-footer {border-top:2px solid #d9e3e8;margin-top:10px;padding:13px 3px 0;
+          display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#587083;font-size:12px;line-height:1.5;overflow-wrap:anywhere;}
+        .tte-unico-footer strong {color:#264b61;}
+        @media(max-width:1000px) {
+          .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) {flex-direction:column!important;gap:14px!important;}
+          .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) > [data-testid="stColumn"] {width:100%!important;flex:1 1 auto!important;min-width:0!important;}
+        }
+        @media(max-width:650px) {
+          .stMainBlockContainer:has(.pend-hero) div[class*="st-key-tte_expediente_"]:has(.tte-unico-head) {padding:12px!important;}
+          .tte-unico-head {padding:16px!important;}
+          .tte-unico-copy {flex-basis:100%;}
+          .tte-unico-state {width:100%;box-sizing:border-box;}
+        }
+        </style>""", unsafe_allow_html=True)
+
     with st.container(key=f"tte_expediente_{clave}", border=True):
-        # Ficha de autorización. La navegación general no se modifica.
-        st.markdown(
-            '<div class="tte-nueva-cabecera">'
-            '<div class="tte-nueva-info">'
-            '<div class="tte-nueva-kicker">EXPEDIENTE PARA AUTORIZACIÓN</div>'
-            f'<div class="tte-nueva-nombre">{html.escape(numero)}</div>'
-            f'<div class="tte-nueva-sub">Folio: {html.escape(folio)} &nbsp;·&nbsp; '
-            f'Versión V{version:02d} &nbsp;·&nbsp; Enviado por: {html.escape(usuario)}</div>'
-            '</div><div class="tte-nueva-etapa"><small>ETAPA 2 DE 3</small>'
-            '<strong>Revisión de la Tte.</strong></div></div>',
-            unsafe_allow_html=True,
-        )
+        # Ficha de autorización. El número de orden es solo visual, no un folio.
+        if es_setf:
+            asunto = str((oficio_relacionado or {}).get("Asunto") or "").strip()
+            titulo = asunto or numero or "Oficio sin asunto registrado"
+            orden_visual = (f"OFICIO {posicion:02d} DE {total_visibles:02d} · REVISIÓN DOCUMENTAL"
+                            if posicion is not None and total_visibles else "OFICIO · REVISIÓN DOCUMENTAL")
+            datos_cabecera = [("Folio", folio or "Sin folio"), ("Oficio", numero or "Sin número"),
+                              ("Versión vigente", f"V{version:02d}"), ("Enviado por", usuario or "No registrado")]
+            meta_html = "".join(f'<span>{html.escape(k)}: <b>{html.escape(v)}</b></span>' for k, v in datos_cabecera)
+            st.markdown(
+                '<div class="tte-unico-head"><div class="tte-unico-copy">'
+                f'<div class="tte-unico-kicker">{orden_visual}</div>'
+                f'<div class="tte-unico-title">{html.escape(titulo)}</div>'
+                f'<div class="tte-unico-meta">{meta_html}</div></div>'
+                '<div class="tte-unico-state"><small>ETAPA 2 DE 3</small>Revisión de la Tte.</div></div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="tte-nueva-cabecera">'
+                '<div class="tte-nueva-info">'
+                '<div class="tte-nueva-kicker">EXPEDIENTE PARA AUTORIZACIÓN</div>'
+                f'<div class="tte-nueva-nombre">{html.escape(numero)}</div>'
+                f'<div class="tte-nueva-sub">Folio: {html.escape(folio)} &nbsp;·&nbsp; '
+                f'Versión V{version:02d} &nbsp;·&nbsp; Enviado por: {html.escape(usuario)}</div>'
+                '</div><div class="tte-nueva-etapa"><small>ETAPA 2 DE 3</small>'
+                '<strong>Revisión de la Tte.</strong></div></div>',
+                unsafe_allow_html=True,
+            )
         st.markdown('''<div class="tte-timeline">
             <div class="tte-step done"><span>✓</span> 1. Borrador recibido</div>
             <div class="tte-step current"><span>2</span> Revisión de la Tte.</div>
@@ -7349,12 +7439,15 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
             # Historial compacto en tabla. Los archivos de una versión se consultan
             # solo si la Tte. pulsa "Abrir documento" en esa fila.
             with st.container(key=f"tte_historial_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
-                            unsafe_allow_html=True)
-                try:
-                    _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
-                except Exception as error:
-                    st.warning("Historial temporalmente no disponible: " + _mensaje_error_sheets(error))
+                if not es_setf:
+                    st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
+                                unsafe_allow_html=True)
+                with (st.expander("Historial de versiones · consultar documentos anteriores", expanded=False)
+                      if es_setf else nullcontext()):
+                    try:
+                        _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
+                    except Exception as error:
+                        st.warning("Historial temporalmente no disponible: " + _mensaje_error_sheets(error))
 
         with side_col:
             with st.container(key=f"tte_doc_relacionados_{clave}"):
@@ -7487,15 +7580,23 @@ def _panel_revision_tte(registro, oficio_relacionado=None):
                         except Exception as error:
                             st.error(_mensaje_error_sheets(error))
 
-        # Cierre visual: identifica el límite del expediente cuando hay varios.
-        st.markdown(
-            '<div class="tte-expediente-cierre" aria-hidden="true">'
-            '<span class="tte-fin-linea"></span>'
-            '<span>FIN DEL EXPEDIENTE · SIGUIENTE REGISTRO</span>'
-            '<span class="tte-fin-linea"></span>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
+        # Cierre inequívoco de la ficha: no anuncia otro registro si no existe.
+        if es_setf:
+            st.markdown(
+                '<div class="tte-unico-footer"><strong>Fin del expediente</strong>'
+                f'<span>Folio {html.escape(folio or "Sin folio")} · V{version:02d}</span></div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            # Cierre visual: identifica el límite del expediente cuando hay varios.
+            st.markdown(
+                '<div class="tte-expediente-cierre" aria-hidden="true">'
+                '<span class="tte-fin-linea"></span>'
+                '<span>FIN DEL EXPEDIENTE · SIGUIENTE REGISTRO</span>'
+                '<span class="tte-fin-linea"></span>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
 
 
 def _resumen_revision_tte(ultimos, recibidos):
@@ -7725,11 +7826,17 @@ def _bandeja_borradores_compartida():
             if not foco_revision:
                 st.success("No hay borradores pendientes de su revisión.")
         else:
-            st.caption(f"{len(recibidos)} documento(s) en la bandeja · Seleccione la decisión dentro de cada expediente.")
-            for r in recibidos:
+            if _area_activa_validada() == "setf":
+                cantidad_visible = len(recibidos)
+                etiqueta_visible = "oficio con borrador" if cantidad_visible == 1 else "oficios con borrador"
+                st.markdown(f"**{cantidad_visible} {etiqueta_visible} en esta vista** · Cada ficha corresponde a un único oficio.")
+            else:
+                st.caption(f"{len(recibidos)} documento(s) en la bandeja · Seleccione la decisión dentro de cada expediente.")
+            for posicion, r in enumerate(recibidos, start=1):
                 clave_oficio = (str(r.get("Folio", "")).strip(),
                                str(r.get("No. de oficio", "")).strip())
-                _panel_revision_tte(r, oficios_actuales.get(clave_oficio))
+                _panel_revision_tte(r, oficios_actuales.get(clave_oficio),
+                                    posicion=posicion, total_visibles=len(recibidos))
         # Una entrada directa no tiene filas en BORRADORES: se consulta aquí
         # independientemente del proceso ordinario.
         _panel_tramites_directos_tte(enfoque=foco_revision)
