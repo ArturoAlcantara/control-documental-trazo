@@ -19715,7 +19715,7 @@ def _modulo_reuniones_setf():
         /* V16.4 · Refinamiento visual de Administrar reuniones, solo SETF. */
         .st-key-reun_admin_lista,.st-key-reun_admin_detalle {
           box-sizing:border-box!important;max-width:100%!important;min-width:0!important;
-          padding:18px!important;overflow:visible!important;height:auto!important;max-height:none!important;
+          padding:18px!important;overflow:hidden!important;height:auto!important;max-height:none!important;
           border-radius:16px!important;box-shadow:0 6px 20px rgba(26,50,64,.065)!important}
         .st-key-reun_admin_lista [data-testid="stVerticalBlock"],
         .st-key-reun_admin_detalle [data-testid="stVerticalBlock"] {min-width:0!important;gap:.65rem!important}
@@ -19738,14 +19738,15 @@ def _modulo_reuniones_setf():
         .st-key-reun_admin_lista [class*="st-key-reun_admin_registro_"] [data-testid="stVerticalBlock"] {
           height:auto!important;max-height:none!important;overflow:visible!important;align-content:start!important}
         .reun-admin-resumen {min-width:0;max-width:100%;height:auto;box-sizing:border-box;
-          overflow-wrap:anywhere;word-break:normal;white-space:normal}
-        .reun-admin-chips {display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;margin-bottom:7px}
+          overflow-wrap:anywhere;word-break:normal;white-space:normal;padding-right:4px}
+        .reun-admin-chips {display:flex;flex-wrap:wrap;align-items:center;gap:6px 6px;margin-bottom:7px}
         .reun-admin-fecha,.reun-admin-estado {box-sizing:border-box;max-width:100%;margin:0;
-          padding:4px 8px;font-size:11px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
-        .reun-admin-nombre {font-size:14px;font-weight:750;line-height:1.45;margin:0 0 5px;
+          padding:4px 8px;font-size:10.5px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+        .reun-admin-nombre {font-size:13px;font-weight:780;line-height:1.42;margin:0 0 6px;
           white-space:normal;overflow-wrap:anywhere;word-break:normal;max-width:100%}
-        .reun-admin-meta {font-size:12px;color:#526b79;line-height:1.5;white-space:normal;
+        .reun-admin-meta {font-size:11.5px;color:#526b79;line-height:1.45;white-space:normal;
           overflow-wrap:anywhere;word-break:normal;max-width:100%}
+        .reun-admin-meta .meta-line {display:block;max-width:100%;overflow-wrap:anywhere}
         .st-key-reun_admin_lista [class*="st-key-reun_admin_ver_"] button {
           min-height:36px!important;height:auto!important;padding:7px 9px!important;border-radius:8px!important;
           color:#25475b!important;font-size:12px!important;white-space:normal!important;
@@ -19760,11 +19761,11 @@ def _modulo_reuniones_setf():
         .reun-admin-ficha-asunto {font-size:21px;line-height:1.35;margin:0 0 10px;background:transparent;
           padding:0;color:#15374b;white-space:normal;overflow-wrap:anywhere;word-break:normal}
         .reun-admin-ficha-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-          gap:0 16px;border:1px solid #e2e8eb;border-radius:10px;padding:4px 14px;box-sizing:border-box}
-        .reun-admin-ficha-cell {padding:10px 0;border-bottom:1px solid #edf0f1;min-width:0}
+          gap:0 12px;border:1px solid #e2e8eb;border-radius:10px;padding:6px 12px;box-sizing:border-box;overflow:hidden}
+        .reun-admin-ficha-cell {padding:10px 0 9px;border-bottom:1px solid #edf0f1;min-width:0;overflow:hidden}
         .reun-admin-ficha-cell small {display:block;color:#647985;font-size:11px;font-weight:650;margin-bottom:4px;line-height:1.35}
-        .reun-admin-ficha-cell strong {display:block;color:#203e51;font-size:13px;font-weight:700;
-          line-height:1.5;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+        .reun-admin-ficha-cell strong {display:block;color:#203e51;font-size:12.5px;font-weight:700;
+          line-height:1.5;white-space:normal;overflow-wrap:anywhere;word-break:normal;max-width:100%}
         .reun-admin-ficha-cell.ancho {grid-column:1/-1;border-bottom:0}
         .reun-admin-nota {background:#f9fbfc;border:1px solid #e5ebee;border-radius:8px;padding:10px 12px;min-width:0;box-sizing:border-box}
         .reun-admin-nota strong {font-size:13px;line-height:1.4;color:#203e51}
@@ -19785,6 +19786,11 @@ def _modulo_reuniones_setf():
           white-space:normal!important;overflow-wrap:anywhere!important;padding:7px 8px!important}
         .st-key-reun_admin_acciones button:disabled {opacity:.55!important}
         /* Adaptación al ancho disponible del navegador. */
+        @media(max-width:1180px) {
+          .reun-admin-ficha-grid {grid-template-columns:1fr}
+          .reun-admin-ficha-cell,.reun-admin-ficha-cell.ancho {grid-column:auto}
+          .st-key-reun_admin_lista [class*="st-key-reun_admin_registro_"] {min-height:98px!important}
+        }
         @media(max-width:1000px) {
           [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-reun_admin_lista):has(> [data-testid="stColumn"] .st-key-reun_admin_detalle) {
             flex-direction:column!important;gap:16px!important}
@@ -19823,7 +19829,7 @@ def _modulo_reuniones_setf():
             def _reun_admin_reiniciar_pagina():
                 st.session_state.reun_editar_pagina = 0
 
-            panel_lista, panel_detalle = st.columns([1.08, 1.0], gap="medium",
+            panel_lista, panel_detalle = st.columns([1.03, 1.0], gap="medium",
                                                      vertical_alignment="top")
             with panel_lista:
                 with st.container(key="reun_admin_lista"):
@@ -19906,15 +19912,15 @@ def _modulo_reuniones_setf():
                         hora_texto = registro["hora"].strftime("%H:%M") if registro["hora"] else "Sin hora"
                         clase_estado = clases_estado.get(registro["estado"], "confirmar")
                         with st.container(key=f"reun_admin_registro_{fila}"):
-                            resumen, boton = st.columns([4.5, 1.0], gap="small", vertical_alignment="center")
+                            resumen, boton = st.columns([4.2, 1.2], gap="small", vertical_alignment="top")
                             with resumen:
                                 st.markdown(
                                     '<div class="reun-admin-resumen"><div class="reun-admin-chips">'
                                     f'<span class="reun-admin-fecha">{fecha_texto} · {html.escape(hora_texto)}</span>'
                                     f'<span class="reun-admin-estado {clase_estado}">{html.escape(registro["estado"])}</span></div>'
                                     f'<div class="reun-admin-nombre">{html.escape(registro["asunto"] or "Sin asunto")}</div>'
-                                    f'<div class="reun-admin-meta">{html.escape(registro["responsable"] or "Sin asignar")}'
-                                    f' · {html.escape(registro["ubicacion"] or "Sin ubicación")}</div>'
+                                    f'<div class="reun-admin-meta"><span class="meta-line">{html.escape(registro["responsable"] or "Sin asignar")}</span>'
+                                    f'<span class="meta-line">{html.escape(registro["ubicacion"] or "Sin ubicación")}</span></div>'
                                     '</div>', unsafe_allow_html=True)
                             with boton:
                                 if esta_seleccionada:
