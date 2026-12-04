@@ -2987,9 +2987,12 @@ def _botones_word_y_pdf(drive_id, nombre, clave, *, folio, numero, version, vist
             sufijo = formato.lower()
             key_datos = f"{base}_{sufijo}"
             with st.container(key=f"setf_tte_archivo_{base}_{sufijo}"):
-                c_nombre, c_abrir, c_descarga = st.columns([1.1, 1.25, 1.35], gap="small", vertical_alignment="center")
+                c_nombre, c_abrir, c_descarga = st.columns([2.35, 1.0, 1.2], gap="small", vertical_alignment="center")
                 with c_nombre:
-                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span>{"W" if sufijo == "word" else "PDF"}</span><div><strong>{formato}</strong><small>.{extension}</small></div></div>', unsafe_allow_html=True)
+                    archivo_nombre = nombre_word if sufijo == "word" else nombre_pdf
+                    # El PDF puede tener un nombre real distinto; no atribuirle uno inventado.
+                    etiqueta_archivo = archivo_nombre if sufijo == "word" else "PDF original de la versión"
+                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span>{"W" if sufijo == "word" else "PDF"}</span><div><strong>{html.escape(etiqueta_archivo)}</strong><small>V{int(version):02d} · {formato}</small></div></div>', unsafe_allow_html=True)
                 with c_abrir:
                     if url_directa:
                         st.link_button(f"Abrir {formato} ↗", url_directa, use_container_width=True)
@@ -3001,7 +3004,7 @@ def _botones_word_y_pdf(drive_id, nombre, clave, *, folio, numero, version, vist
                                            file_name=nombre_word if sufijo == "word" else nombre_pdf,
                                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document" if sufijo == "word" else "application/pdf",
                                            key=f"{base}_desc_{sufijo}", use_container_width=True)
-                    elif st.button(f"Preparar descarga {formato}", key=f"{base}_prep_{sufijo}", use_container_width=True):
+                    elif st.button("Preparar descarga", key=f"{base}_prep_{sufijo}", use_container_width=True, help=f"Preparar descarga privada del {formato}"):
                         try:
                             with st.spinner(f"Recuperando {formato} del expediente..."):
                                 if sufijo == "word":
@@ -7455,14 +7458,14 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
             orden_visual = (f"OFICIO {posicion:02d} DE {total_visibles:02d} · REVISIÓN DOCUMENTAL"
                             if posicion is not None and total_visibles else "OFICIO · REVISIÓN DOCUMENTAL")
             datos_cabecera = [("Folio", folio or "Sin folio"), ("Oficio", numero or "Sin número"),
-                              ("Versión vigente", f"V{version:02d}"), ("Enviado por", usuario or "No registrado")]
+                              ("Versión", f"V{version:02d}"), ("Responsable", str((oficio_relacionado or {}).get("Responsable") or "Sin asignar"))]
             meta_html = "".join(f'<span>{html.escape(k)}: <b>{html.escape(v)}</b></span>' for k, v in datos_cabecera)
             st.markdown(
-                '<div class="tte-unico-head"><div class="tte-unico-copy">'
+                '<div class="tte-unico-head setf12-head"><span class="setf12-head-icon" aria-hidden="true">▤</span><div class="tte-unico-copy">'
                 f'<div class="tte-unico-kicker">{orden_visual}</div>'
                 f'<div class="tte-unico-title">{html.escape(titulo)}</div>'
                 f'<div class="tte-unico-meta">{meta_html}</div></div>'
-                '<div class="tte-unico-state"><small>ETAPA 2 DE 3</small>Revisión de la Tte.</div></div>',
+                '<div class="tte-unico-state"><small>Estado actual · etapa 2 de 3</small>● Revisión de la Tte.</div></div>',
                 unsafe_allow_html=True,
             )
         else:
@@ -7485,41 +7488,46 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
 
         # Dentro de la etapa institucional 2/3 hay dos acciones de trabajo.
         # Esta guía visual no dispara consultas ni cambia el flujo documental.
-        st.markdown('''<div class="tte-two-step-flow" aria-label="Dos pasos de la revisión">
-            <div class="tte-two-step-item first">
-              <span class="tte-two-step-num">01</span>
-              <div class="tte-two-step-copy"><strong>Consultar documentos</strong>
-              <small>Verifica el PDF o el Word de la versión vigente</small></div>
-            </div>
-            <span class="tte-two-step-arrow" aria-hidden="true">→</span>
-            <div class="tte-two-step-item second">
-              <span class="tte-two-step-num">02</span>
-              <div class="tte-two-step-copy"><strong>Emitir dictamen</strong>
-              <small>Autoriza o solicita correcciones con observaciones</small></div>
-            </div>
-        </div>''', unsafe_allow_html=True)
+        if not es_setf:
+            st.markdown('''<div class="tte-two-step-flow" aria-label="Dos pasos de la revisión">
+                <div class="tte-two-step-item first">
+                  <span class="tte-two-step-num">01</span>
+                  <div class="tte-two-step-copy"><strong>Consultar documentos</strong>
+                  <small>Verifica el PDF o el Word de la versión vigente</small></div>
+                </div>
+                <span class="tte-two-step-arrow" aria-hidden="true">→</span>
+                <div class="tte-two-step-item second">
+                  <span class="tte-two-step-num">02</span>
+                  <div class="tte-two-step-copy"><strong>Emitir dictamen</strong>
+                  <small>Autoriza o solicita correcciones con observaciones</small></div>
+                </div>
+            </div>''', unsafe_allow_html=True)
 
         docs_col, side_col = st.columns([1.70, 1], gap="medium", vertical_alignment="top")
         with docs_col:
             with st.container(key=f"tte_consulta_panel_{clave}"):
-                st.markdown(
-                    '<div class="tte-section-bar tte-process-title">'
-                    '<span class="tte-process-index">01</span>'
-                    '<span class="tte-process-label"><small>PASO 1 DE 2</small>'
-                    '<strong>Consultar documentos del oficio</strong></span></div>',
-                    unsafe_allow_html=True,
-                )
-                st.markdown('<div class="tte-section-intro">Consulta el Word editable o el PDF original de la misma versión.</div>', unsafe_allow_html=True)
-                with st.container(key=f"tte_doc_principal_{clave}"):
-                    nombre_breve = nombre if es_setf or len(nombre) <= 90 else nombre[:86] + "…"
+                if es_setf:
+                    st.markdown('<div class="setf12-section"><span aria-hidden="true">▤</span> Documento principal del oficio</div>', unsafe_allow_html=True)
+                else:
                     st.markdown(
-                        '<div class="tte-document-line notranslate" translate="no" lang="es-MX">'
-                        '<span aria-hidden="true">📄</span><div style="min-width:0;flex:1">'
-                        '<strong>Versión vigente · Word / PDF</strong>'
-                        f'<small title="{html.escape(nombre, quote=True)}">{html.escape(nombre_breve)}</small>'
-                        f'</div><span class="tte-ready-chip">V{version:02d} · Vigente</span></div>',
+                        '<div class="tte-section-bar tte-process-title">'
+                        '<span class="tte-process-index">01</span>'
+                        '<span class="tte-process-label"><small>PASO 1 DE 2</small>'
+                        '<strong>Consultar documentos del oficio</strong></span></div>',
                         unsafe_allow_html=True,
                     )
+                    st.markdown('<div class="tte-section-intro">Consulta el Word editable o el PDF original de la misma versión.</div>', unsafe_allow_html=True)
+                with st.container(key=f"tte_doc_principal_{clave}"):
+                    if not es_setf:
+                        nombre_breve = nombre if es_setf or len(nombre) <= 90 else nombre[:86] + "…"
+                        st.markdown(
+                            '<div class="tte-document-line notranslate" translate="no" lang="es-MX">'
+                            '<span aria-hidden="true">📄</span><div style="min-width:0;flex:1">'
+                            '<strong>Versión vigente · Word / PDF</strong>'
+                            f'<small title="{html.escape(nombre, quote=True)}">{html.escape(nombre_breve)}</small>'
+                            f'</div><span class="tte-ready-chip">V{version:02d} · Vigente</span></div>',
+                            unsafe_allow_html=True,
+                        )
                     # Vista inmediata del PDF original, sin pedir "Preparar PDF".
                     # El lector puede usar las descargas privadas tradicionales
                     # más abajo si realmente necesita guardar un archivo local.
@@ -7542,14 +7550,13 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
 
             if es_setf:
                 with st.container(key=f"tte_doc_relacionados_{clave}"):
-                    st.markdown('<div class="tte-section-bar"><span>▱</span> DOCUMENTACIÓN VINCULADA</div>', unsafe_allow_html=True)
+                    st.markdown('<div class="setf12-section"><span aria-hidden="true">↗</span> Documentación vinculada</div>', unsafe_allow_html=True)
                     _documentos_relacionados_revision_tte(oficio_relacionado)
 
             # Historial compacto en tabla. Los archivos de una versión se consultan
             # solo si la Tte. pulsa "Abrir documento" en esa fila.
             with st.container(key=f"tte_historial_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
-                            unsafe_allow_html=True)
+                st.markdown('<div class="setf12-section"><span aria-hidden="true">◷</span> Historial de versiones</div>' if es_setf else '<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>', unsafe_allow_html=True)
                 try:
                     _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
                 except Exception as error:
@@ -7562,7 +7569,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                     _documentos_relacionados_revision_tte(oficio_relacionado)
 
             with st.container(key=f"tte_meta_panel_{clave}"):
-                st.markdown('<div class="tte-section-bar"><span>▣</span> DATOS DEL EXPEDIENTE</div>', unsafe_allow_html=True)
+                st.markdown('<div class="setf12-section"><span aria-hidden="true">▣</span> Datos del expediente</div>' if es_setf else '<div class="tte-section-bar"><span>▣</span> DATOS DEL EXPEDIENTE</div>', unsafe_allow_html=True)
                 relacionado = oficio_relacionado or {}
                 filas_meta = (
                     ("Responsable", str(relacionado.get("Responsable") or "Sin asignar")),
@@ -7578,18 +7585,22 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                     ) + '</div>', unsafe_allow_html=True,
                 )
             with st.container(key=f"tte_dictamen_panel_{clave}"):
-                st.markdown(
-                    '<div class="tte-section-bar tte-process-title dictamen-bar">'
-                    '<span class="tte-process-index">02</span>'
-                    '<span class="tte-process-label"><small>PASO 2 DE 2</small>'
-                    '<strong>Emitir dictamen de revisión</strong></span></div>',
-                    unsafe_allow_html=True,
-                )
-                st.markdown(
-                    '<div class="tte-review-instruction">'
-                    'Elige una resolución. La autorización o devolución solo se registra al confirmarla.'
-                    '</div>', unsafe_allow_html=True,
-                )
+                if es_setf:
+                    st.markdown('<div class="setf12-section setf12-dictamen"><span aria-hidden="true">✓</span> Dictamen de revisión</div>', unsafe_allow_html=True)
+                    st.markdown('<div class="setf12-help">Selecciona la resolución. Se registrará únicamente al confirmar.</div>', unsafe_allow_html=True)
+                else:
+                    st.markdown(
+                        '<div class="tte-section-bar tte-process-title dictamen-bar">'
+                        '<span class="tte-process-index">02</span>'
+                        '<span class="tte-process-label"><small>PASO 2 DE 2</small>'
+                        '<strong>Emitir dictamen de revisión</strong></span></div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(
+                        '<div class="tte-review-instruction">'
+                        'Elige una resolución. La autorización o devolución solo se registra al confirmarla.'
+                        '</div>', unsafe_allow_html=True,
+                    )
                 decision_key = f"tte_decision_{clave}"
                 if st.session_state.get(decision_key) not in ("Autorizar para firma", "Solicitar correcciones"):
                     st.session_state[decision_key] = "Autorizar para firma"
@@ -7621,11 +7632,14 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                             st.session_state.pop(f"tte_dict_confirmacion_{clave}", None)
                             st.rerun()
                 decision = st.session_state[decision_key]
-                st.markdown(
-                    '<div class="dictamen-descripcion" style="margin:10px 0 6px">'
-                    'La Tte. únicamente emite el dictamen. El número y asunto del oficio '
-                    'los registrará posteriormente el responsable o Gestión Documental.'
-                    '</div>', unsafe_allow_html=True)
+                if es_setf:
+                    st.markdown('<div class="setf12-help">El responsable o Gestión Documental registrará posteriormente el número y asunto de salida.</div>', unsafe_allow_html=True)
+                else:
+                    st.markdown(
+                        '<div class="dictamen-descripcion" style="margin:10px 0 6px">'
+                        'La Tte. únicamente emite el dictamen. El número y asunto del oficio '
+                        'los registrará posteriormente el responsable o Gestión Documental.'
+                        '</div>', unsafe_allow_html=True)
                 with st.form(key=f"tte_form_{clave}"):
                     comentario = st.text_area(
                         "Comentarios de revisión (opcional)",
@@ -7752,7 +7766,7 @@ def _resumen_revision_tte(ultimos, recibidos):
 
 
 def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
-    """V16.11: revisión SETF con secciones visibles y accesos directos."""
+    """V16.12: expediente SETF con distribución del boceto aprobado."""
     exigir_permiso_revision_final()
     if _area_activa_validada() != "setf":
         raise PermissionError("Esta vista pertenece a SETF.")
@@ -8142,6 +8156,87 @@ def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
     .stMainBlockContainer .st-key-setf_tte_workspace [class*="st-key-setf_tte_elegir_"] button [data-testid="stMarkdownContainer"] {display:block!important;text-align:left!important;}
     .stMainBlockContainer .st-key-setf_tte_workspace [class*="st-key-setf_tte_elegir_"] button p {white-space:normal!important;overflow-wrap:anywhere!important;text-align:left!important;}
     </style>""", unsafe_allow_html=True)
+    st.markdown(r"""<style>
+
+/* V16.12: estructura del boceto aprobado, sin cambiar la fuente institucional.
+   :is usa un ID reservado para superar las reglas históricas !important. */
+html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_workspace) {max-width:1660px!important;width:100%!important;padding-inline:clamp(14px,2vw,32px)!important;box-sizing:border-box!important;margin-inline:auto!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) {container-type:inline-size;container-name:setf12-workspace;min-width:0!important;width:100%!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {display:grid!important;grid-template-columns:minmax(220px,22%) minmax(0,1fr)!important;gap:14px!important;align-items:stretch!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle)>[data-testid="stColumn"] {width:100%!important;min-width:0!important;max-width:100%!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_menu {background:#fff!important;border:1px solid #d5dce1!important;border-radius:12px!important;padding:10px!important;box-shadow:0 3px 12px #17394f0b!important;height:auto!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .setf-tte-menu-head {background:linear-gradient(110deg,#0b2d48,#104767)!important;color:#fff!important;font-size:15px!important;line-height:1.45!important;padding:12px!important;min-height:0!important;height:auto!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button {min-height:88px!important;height:auto!important;max-height:none!important;padding:12px!important;align-items:center!important;justify-content:flex-start!important;background:#f6f8f9!important;border:1px solid #d6dfe4!important;box-shadow:none!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_activo_"] button {background:#fcf5e5!important;border:1.5px solid #b58d43!important;opacity:1!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [class*="st-key-setf_tte_elegir_"] button p {font-size:13px!important;line-height:1.45!important;text-align:left!important;margin:0 0 5px!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) {border:1.5px solid #bb9651!important;border-radius:13px!important;background:white!important;padding:12px!important;margin:0!important;min-width:0!important;height:auto!important;max-height:none!important;box-shadow:0 4px 14px #17394f0d!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stVerticalBlock"] {min-width:0!important;gap:10px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stMarkdown"], :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stMarkdownContainer"], :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stElementContainer"] {min-width:0!important;max-width:100%!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-head {display:flex!important;align-items:center!important;flex-wrap:wrap!important;background:linear-gradient(110deg,#f0f2f4,#e7eaed)!important;color:#17394f!important;border:1px solid #dce2e6!important;border-radius:10px!important;padding:15px!important;gap:12px!important;height:auto!important;max-height:none!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-head-icon {display:grid;place-items:center;flex:0 0 42px;height:46px;background:#faf2df;border:1px solid #e4d1a9;border-radius:9px;color:#a77d32;font-size:25px;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-copy {flex:1 1 230px!important;min-width:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-title {font-size:23px!important;line-height:1.32!important;color:#15354c!important;margin:2px 0 6px!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-kicker {color:#98712f!important;line-height:1.4!important;font-size:11px!important;margin:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-meta {font-size:12px!important;line-height:1.5!important;color:#435d6e!important;gap:4px 12px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-state {padding:9px 12px!important;background:#fff5df!important;border:1px solid #dfc590!important;font-size:12px!important;line-height:1.5!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-timeline {display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important;background:transparent!important;border:0!important;padding:3px 0!important;margin:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-step {border-radius:40px!important;min-height:44px!important;height:auto!important;max-height:none!important;padding:8px 10px!important;white-space:normal!important;overflow-wrap:anywhere!important;font-size:12px!important;line-height:1.4!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) {display:grid!important;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)!important;gap:12px!important;align-items:start!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"])>[data-testid="stColumn"] {min-width:0!important;width:100%!important;max-width:100%!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"]) {box-sizing:border-box!important;border:1px solid #dce1e5!important;border-radius:11px!important;background:#fff!important;box-shadow:none!important;padding:10px!important;margin:0!important;min-width:0!important;height:auto!important;max-height:none!important;overflow:visible!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-section {display:flex;align-items:center;gap:9px;padding:9px 11px;background:linear-gradient(105deg,#f8f3e9,#f4efe6);color:#19384e;border-radius:7px;font-weight:800;font-size:15px;line-height:1.4;overflow-wrap:anywhere;box-sizing:border-box;min-height:38px;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-section span {color:#ad8239;flex:none;font-size:17px;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-dictamen {background:linear-gradient(110deg,#0b2d48,#104767);color:#fff;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-dictamen span {color:#e2be76;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf12-help {font-size:12px;color:#586e7b;line-height:1.5;overflow-wrap:anywhere;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_doc_principal_"] {padding:0!important;border:0!important;margin:0!important;background:transparent!important;box-shadow:none!important;min-width:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] {padding:10px!important;border:1px solid #e0e6ec!important;border-radius:8px!important;background:#f2f6fa!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"] {display:flex!important;gap:8px!important;align-items:center!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type {min-width:0!important;align-items:flex-start!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type>div {min-width:0;flex:1;overflow-wrap:anywhere;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type strong {font-size:13px!important;line-height:1.45!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-file-type small {font-size:11px!important;line-height:1.4!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([data-testid="stButton"] button,[data-testid="stLinkButton"] a,[data-testid="stDownloadButton"] button,[data-testid="stFormSubmitButton"] button) {height:auto!important;max-height:none!important;min-height:37px!important;box-sizing:border-box!important;padding:8px!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is(button,a) p {line-height:1.4!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stLinkButton"] a {background:#fff!important;color:#1c4159!important;border:1px solid #c7d3db!important;box-shadow:none!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button) {background:#b28a41!important;color:#fff!important;border:1px solid #a77d34!important;box-shadow:none!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-list, :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history {gap:4px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-group {gap:5px!important;padding:3px 0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-row {padding:8px 9px!important;background:#f9fafb!important;border-radius:6px!important;gap:8px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-open {min-height:32px!important;padding:6px 9px!important;font-size:12px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-head,:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-row {grid-template-columns:minmax(45px,.65fr) minmax(0,2.5fr) minmax(0,1fr) minmax(0,1.2fr) minmax(76px,1.1fr);padding:8px!important;gap:7px!important;line-height:1.45!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-row {border:0!important;border-bottom:1px solid #e3e8eb!important;border-radius:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-row.vigente {background:#f0f6f1!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-grid {grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:0 10px!important;min-width:0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-field {padding:10px 7px!important;min-width:0!important;height:auto!important;border-bottom:1px solid #e8edf0!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-label {font-size:11px!important;line-height:1.4!important;margin:0 0 3px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-value {font-size:13px!important;line-height:1.45!important;overflow-wrap:anywhere!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stForm"] {border:0!important;background:transparent!important;padding:0!important;margin:0!important;box-shadow:none!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dict_choice_"] button {min-height:45px!important;padding:9px!important;font-size:12px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stFormSubmitButton"] button {background:linear-gradient(110deg,#0b2d48,#104767)!important;color:white!important;min-height:40px!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-unico-footer {padding:7px 2px 0!important;margin:0!important;font-size:11px!important;border-top:1px solid #e5e9ec!important;}
+@container setf12-workspace (max-width:1100px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {grid-template-columns:minmax(190px,24%) minmax(0,1fr)!important;}
+}
+@container setf-expediente (max-width:820px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) {grid-template-columns:minmax(0,1fr)!important;}
+}
+@container setf-historial (max-width:600px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-head {display:none!important;}
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-row {grid-template-columns:minmax(48px,.65fr) minmax(0,2.5fr) minmax(78px,1fr)!important;}
+}
+@container setf-historial (max-width:340px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-row {grid-template-columns:50px minmax(0,1fr)!important;}
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history-action {grid-column:1/-1!important;grid-row:auto!important;}
+}
+@container setf-expediente (max-width:520px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-timeline {grid-template-columns:1fr!important;}
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .tte-meta-grid {grid-template-columns:1fr!important;}
+}
+@media(max-width:850px) {
+ :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {grid-template-columns:minmax(0,1fr)!important;}
+}
+    </style>""", unsafe_allow_html=True)
 
     with st.container(key="setf_tte_workspace"):
         menu, detalle = st.columns([1, 3.7], gap="small", vertical_alignment="top")
@@ -8161,7 +8256,7 @@ def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
                         visibles.append(ident)
                 activo = objetivo if objetivo is not None else (anterior if anterior in visibles else (visibles[0] if visibles else None))
                 cambiar_seleccion(activo)
-                st.markdown(f'<div class="setf-tte-menu-caption">{len(visibles)} de {len(claves)} · Selecciona un oficio para revisar.</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="setf-tte-menu-caption">{len(visibles)} de {len(claves)} oficios</div>', unsafe_allow_html=True)
                 if not visibles:
                     st.caption("Sin coincidencias. Modifica la búsqueda.")
                 if objetivo is not None and objetivo not in visibles:
