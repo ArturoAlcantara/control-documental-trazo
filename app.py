@@ -7449,7 +7449,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                 if not es_setf:
                     st.markdown('<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>',
                                 unsafe_allow_html=True)
-                with (st.expander("Historial de versiones · consultar documentos anteriores", expanded=True)
+                with (st.expander("Historial de versiones · consultar documentos anteriores", expanded=False)
                       if es_setf else nullcontext()):
                     try:
                         _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
@@ -7653,7 +7653,7 @@ def _resumen_revision_tte(ultimos, recibidos):
 
 
 def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
-    """V16.9: un expediente activo, navegación lateral y mismos dictámenes."""
+    """V16.10: revisión SETF compacta, un expediente activo y mismos dictámenes."""
     exigir_permiso_revision_final()
     if _area_activa_validada() != "setf":
         raise PermissionError("Esta vista pertenece a SETF.")
@@ -7723,7 +7723,7 @@ def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
     /* V16.9 · Solo el espacio de revisión final SETF. Hereda la fuente del sistema. */
     .stMainBlockContainer .st-key-setf_tte_workspace {width:100%!important;max-width:100%!important;min-width:0!important;}
     .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {
-      display:grid!important;grid-template-columns:minmax(230px,1fr) minmax(0,3.7fr)!important;gap:18px!important;align-items:start!important;}
+      display:grid!important;grid-template-columns:minmax(205px,235px) minmax(0,1fr)!important;gap:18px!important;align-items:start!important;}
     .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle)>[data-testid="stColumn"] {width:100%!important;min-width:0!important;max-width:100%!important;flex:none!important;}
     .stMainBlockContainer .st-key-setf_tte_workspace .st-key-setf_tte_menu {box-sizing:border-box!important;min-width:0!important;background:#fff!important;border:1px solid #d5dfe4!important;border-radius:13px!important;padding:12px!important;box-shadow:0 5px 16px rgba(18,46,64,.07)!important;}
     .st-key-setf_tte_menu .setf-tte-menu-head {background:linear-gradient(110deg,#0b2d48,#104767);color:#fff;border-radius:9px;padding:16px 14px;display:flex;align-items:center;gap:10px;line-height:1.4;font-weight:800;font-size:15px;overflow-wrap:anywhere;}
@@ -7763,7 +7763,7 @@ def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
     .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [class*="st-key-tte_dict_choice_"] button {min-height:64px!important;height:auto!important;max-height:none!important;padding:12px 8px!important;}
     .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [class*="st-key-tte_dict_choice_"] button::before {display:none!important;}
     .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle .tte-meta-value {overflow-wrap:anywhere!important;line-height:1.5!important;}
-    @container setf-expediente (max-width:900px) {
+    @container setf-expediente (max-width:770px) {
       .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) {flex-direction:column!important;gap:12px!important;}
       .stMainBlockContainer:has(.pend-hero) .st-key-setf_tte_detalle [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-tte_consulta_panel_"]):has(> [data-testid="stColumn"] [class*="st-key-tte_dictamen_panel_"]) > [data-testid="stColumn"] {width:100%!important;flex:1 1 auto!important;}
     }
@@ -7785,10 +7785,210 @@ def _setf_centro_autorizaciones(recibidos, oficios_actuales, directos):
     @media(max-width:1000px) {
       .stMainBlockContainer .st-key-setf_tte_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {grid-template-columns:minmax(0,1fr)!important;}
     }
+
+    /* V16.10 · densidad compacta, sin zoom ni alturas rígidas; solo revisión SETF. */
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) {
+      max-width:1600px!important;width:100%!important;box-sizing:border-box!important;margin-inline:auto!important;padding-inline:clamp(12px,1.6vw,24px)!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-switch-title {
+      font-size:16px!important;line-height:1.3!important;margin:0 0 3px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-switch-sub {
+      margin:0!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) [class*="st-key-setf_pend_selector_"] {
+      min-height:0!important;height:auto!important;max-height:none!important;padding:8px 12px!important;border-radius:10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-choice-icon {
+      width:32px!important;height:32px!important;min-width:32px!important;font-size:16px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-choice-content {
+      padding-left:8px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-choice-title {
+      font-size:14px!important;margin:0 0 2px!important;line-height:1.35!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-choice-desc {
+      font-size:11px!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .pend-hero {
+      min-height:0!important;height:auto!important;max-height:none!important;padding:10px 18px!important;margin:0!important;border-radius:10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .pend-hero-title {
+      font-size:19px!important;line-height:1.3!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .pend-hero-desc {
+      font-size:11px!important;line-height:1.4!important;margin:3px 0 0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .pend-nav-head {
+      margin:0!important;padding:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) [class*="st-key-setf_pend_card_"] {
+      height:auto!important;min-height:0!important;max-height:none!important;padding:9px 12px!important;overflow:visible!important;border-radius:10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) [class*="st-key-setf_pend_card_"] :is([data-testid="stVerticalBlock"],[data-testid="stVerticalBlockBorderWrapper"]) {
+      height:auto!important;min-height:0!important;max-height:none!important;gap:5px!important;flex:0 1 auto!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile {
+      height:auto!important;min-height:0!important;max-height:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile-heading {
+      height:auto!important;min-height:0!important;max-height:none!important;grid-template-columns:32px minmax(0,1fr)!important;gap:8px!important;padding-right:42px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile-icon {
+      width:32px!important;height:32px!important;font-size:16px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile-title {
+      font-size:14px!important;line-height:1.35!important;margin:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile-desc {
+      min-height:0!important;height:auto!important;line-height:1.4!important;margin:4px 0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .setf-pend-tile-art {
+      max-height:100%!important;pointer-events:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) [class*="st-key-setf_pend_card_"] button {
+      height:auto!important;min-height:32px!important;max-height:none!important;padding:4px 8px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-queue-header {
+      min-height:0!important;height:auto!important;max-height:none!important;padding:14px 18px!important;margin:0!important;border-radius:10px!important;background:linear-gradient(105deg,#0b2d48,#174b65)!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-queue-heading {
+      font-size:23px!important;color:white!important;line-height:1.3!important;margin:3px 0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-queue-description {
+      color:#e0eaf0!important;font-size:12px!important;line-height:1.45!important;max-width:100%!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-queue-eyebrow {
+      color:#e6c47f!important;font-size:10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-queue-rail {
+      display:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-summary-card {
+      height:auto!important;min-height:54px!important;max-height:none!important;padding:8px 12px!important;gap:7px!important;box-shadow:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-summary-value {
+      font-size:21px!important;line-height:1.2!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .tte-summary-label {
+      font-size:11px!important;line-height:1.4!important;white-space:normal!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace {
+      max-width:100%!important;min-width:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace [data-testid="stVerticalBlock"] {
+      gap:8px!important;min-width:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu {
+      padding:9px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu .setf-tte-menu-head {
+      padding:10px 9px!important;font-size:14px!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu .setf-tte-menu-caption {
+      padding:0 2px 3px!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button {
+      min-height:0!important;height:auto!important;max-height:none!important;padding:9px 10px!important;white-space:normal!important;overflow-wrap:anywhere!important;justify-content:flex-start!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_"] button p {
+      font-size:12px!important;line-height:1.4!important;margin:0 0 4px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf_tte_elegir_activo_"] button {
+      background:#faf3e3!important;color:#17394f!important;opacity:1!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) {
+      padding:10px!important;border-radius:12px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-head {
+      padding:12px 14px!important;margin:0!important;gap:8px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-kicker {
+      margin:0 0 3px!important;font-size:10px!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-title {
+      font-size:21px!important;line-height:1.35!important;margin:0 0 4px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-meta {
+      font-size:12px!important;line-height:1.45!important;gap:4px 10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-state {
+      padding:7px 10px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-timeline {
+      padding:3px 0 7px!important;margin:0!important;gap:6px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-step {
+      min-height:35px!important;height:auto!important;max-height:none!important;padding:6px 8px!important;line-height:1.35!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) :is([class*="st-key-tte_consulta_panel_"],[class*="st-key-tte_historial_panel_"],[class*="st-key-tte_doc_relacionados_"],[class*="st-key-tte_meta_panel_"],[class*="st-key-tte_dictamen_panel_"]) {
+      padding:9px!important;margin:0!important;min-height:0!important;height:auto!important;max-height:none!important;border-radius:9px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-section-bar {
+      min-height:0!important;height:auto!important;max-height:none!important;padding:7px 9px!important;margin:0!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-process-index {
+      width:25px!important;height:25px!important;min-width:25px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-section-intro {
+      margin:0!important;line-height:1.45!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [class*="st-key-tte_doc_principal_"] {
+      padding:5px!important;margin:0!important;height:auto!important;min-height:0!important;max-height:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-document-line {
+      padding:8px 10px!important;margin:0!important;gap:8px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-document-line small {
+      white-space:normal!important;overflow-wrap:anywhere!important;text-overflow:clip!important;line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [class*="st-key-revision_formatos_"]:is([class*="_word_panel"],[class*="_pdf_panel"]) {
+      padding:8px 9px!important;margin:0!important;min-height:0!important;height:auto!important;max-height:none!important;box-shadow:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .revision-file-heading {
+      min-height:0!important;margin:0!important;gap:7px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .revision-file-symbol {
+      width:27px!important;height:27px!important;flex-basis:27px!important;font-size:10px!important;border-radius:6px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-meta-field {
+      padding:7px 5px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-meta-value {
+      line-height:1.4!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stExpander"] {
+      margin:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stExpander"] summary {
+      padding:7px 9px!important;min-height:32px!important;height:auto!important;max-height:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [class*="st-key-tte_dict_choice_"] button {
+      min-height:44px!important;height:auto!important;max-height:none!important;padding:9px 7px!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-review-instruction {
+      padding:0 1px 5px!important;margin:0!important;line-height:1.45!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .dictamen-descripcion {
+      margin:4px 0!important;line-height:1.45!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [data-testid="stForm"] {
+      padding:8px!important;margin:0!important;min-height:0!important;height:auto!important;max-height:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) [class*="st-key-tte_hist_fila_"] {
+      padding:6px 8px!important;margin:0!important;min-height:0!important;height:auto!important;max-height:none!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-hist-tabla-cabecera {
+      padding:6px 8px!important;margin:0!important;
+    }
+    html body [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.pend-hero):has(.st-key-setf_tte_workspace) .st-key-setf_tte_workspace .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.tte-unico-head) .tte-unico-footer {
+      margin:0!important;padding:5px 2px 0!important;font-size:11px!important;
+    }
     </style>""", unsafe_allow_html=True)
 
     with st.container(key="setf_tte_workspace"):
-        menu, detalle = st.columns([1, 3.7], gap="medium", vertical_alignment="top")
+        menu, detalle = st.columns([1, 3.7], gap="small", vertical_alignment="top")
         with menu:
             with st.container(key="setf_tte_menu"):
                 st.markdown(f'<div class="setf-tte-menu-head"><span>▤</span> Oficios por revisar ({len(claves)})</div>', unsafe_allow_html=True)
