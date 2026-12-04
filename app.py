@@ -2981,42 +2981,49 @@ def _botones_word_y_pdf(drive_id, nombre, clave, *, folio, numero, version, vist
         st.session_state.pop(f"{base}_pdf", None)
 
     if vista_setf and _area_activa_validada() == "setf":
-        # Accesos directos y descargas privadas conservadas, en filas compactas.
-        url_word = f"https://drive.google.com/file/d/{id_actual}/view"
-        for formato, extension, url_directa in (("Word", "docx", url_word), ("PDF", "pdf", url_pdf_directa)):
+        # V16.14: descargar el original privado, sin redirigir al visor de Word.
+        # Preparación bajo demanda: no se descargan archivos al abrir la bandeja.
+        import zipfile
+
+        for formato, extension in (("Word", "docx"), ("PDF", "pdf")):
             sufijo = formato.lower()
             key_datos = f"{base}_{sufijo}"
             with st.container(key=f"setf_tte_archivo_{base}_{sufijo}"):
-                c_nombre, c_abrir, c_descarga = st.columns([2.35, 1.0, 1.2], gap="small", vertical_alignment="center")
+                c_nombre, c_descarga = st.columns([2.5, 1.25], gap="small", vertical_alignment="center")
                 with c_nombre:
-                    archivo_nombre = nombre_word if sufijo == "word" else nombre_pdf
-                    # El PDF puede tener un nombre real distinto; no atribuirle uno inventado.
-                    etiqueta_archivo = archivo_nombre if sufijo == "word" else "PDF original de la versión"
-                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span>{"W" if sufijo == "word" else "PDF"}</span><div><strong>{html.escape(etiqueta_archivo)}</strong><small>V{int(version):02d} · {formato}</small></div></div>', unsafe_allow_html=True)
-                with c_abrir:
-                    if url_directa:
-                        st.link_button(f"Abrir {formato} ↗", url_directa, use_container_width=True)
-                    else:
-                        st.caption("Sin enlace PDF")
+                    etiqueta_archivo = nombre_word if sufijo == "word" else "PDF original de la versión"
+                    st.markdown(f'<div class="setf-tte-file-type {sufijo}"><span>{"W" if sufijo == "word" else "PDF"}</span><div><strong>{html.escape(etiqueta_archivo)}</strong><small>V{int(version):02d} · .{extension}</small></div></div>', unsafe_allow_html=True)
                 with c_descarga:
                     if key_datos in st.session_state:
-                        st.download_button(f"Descargar {formato}", data=st.session_state[key_datos],
+                        st.download_button(f"↓ Descargar {formato}", data=st.session_state[key_datos],
                                            file_name=nombre_word if sufijo == "word" else nombre_pdf,
                                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document" if sufijo == "word" else "application/pdf",
-                                           key=f"{base}_desc_{sufijo}", use_container_width=True)
-                    elif st.button("Preparar descarga", key=f"{base}_prep_{sufijo}", use_container_width=True, help=f"Preparar descarga privada del {formato}"):
+                                           key=f"{base}_desc_{sufijo}", use_container_width=True,
+                                           help=f"Guardar el archivo .{extension} original en tu equipo.")
+                    elif st.button(f"↓ Preparar {formato}", key=f"{base}_prep_{sufijo}", use_container_width=True,
+                                   help=f"Recuperar el original privado y habilitar su descarga .{extension}."):
                         try:
                             with st.spinner(f"Recuperando {formato} del expediente..."):
                                 if sufijo == "word":
-                                    st.session_state[key_datos] = _descargar_docx_drive(id_actual)
+                                    datos = _descargar_docx_drive(id_actual)
+                                    # Un DOCX es un contenedor ZIP con su documento XML.
+                                    # No entregar una respuesta HTML o una imagen renombrada.
+                                    if not zipfile.is_zipfile(BytesIO(datos)):
+                                        raise ValueError("El archivo recibido de Drive no es un Word .docx válido.")
+                                    with zipfile.ZipFile(BytesIO(datos)) as paquete:
+                                        if "word/document.xml" not in paquete.namelist():
+                                            raise ValueError("El archivo recibido no contiene un documento Word editable.")
                                 else:
                                     original = _buscar_pdf_original_revision(folio, numero, {"Version": int(version), "Drive ID": id_actual}, lectura_fresca=True)
                                     if not original:
                                         raise ValueError("Esta versión aún no tiene PDF original. El responsable debe adjuntarlo desde el Centro de revisión.")
-                                    st.session_state[key_datos] = _descargar_pdf_privado(original["id"])
+                                    datos = _descargar_pdf_privado(original["id"])
+                                st.session_state[key_datos] = datos
                             st.rerun()
                         except Exception as error:
                             st.error(f"No se pudo preparar {formato}: {_mensaje_error_sheets(error)}")
+                # Conservar el visor PDF privado como acción opcional, no como
+                # sustituto de la descarga. Nunca se envía el Word al visor.
                 if sufijo == "pdf" and key_datos in st.session_state:
                     vista_key = f"{base}_vista_privada"
                     abierta = st.session_state.get(vista_key) == id_actual
@@ -8214,7 +8221,15 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is([data-testid="stButton"] button,[data-testid="stLinkButton"] a,[data-testid="stDownloadButton"] button,[data-testid="stFormSubmitButton"] button) {height:auto!important;max-height:none!important;min-height:37px!important;box-sizing:border-box!important;padding:8px!important;white-space:normal!important;overflow-wrap:anywhere!important;}
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) :is(button,a) p {line-height:1.4!important;white-space:normal!important;overflow-wrap:anywhere!important;}
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stLinkButton"] a {background:#fff!important;color:#1c4159!important;border:1px solid #c7d3db!important;box-shadow:none!important;}
-:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button) {background:#b28a41!important;color:#fff!important;border:1px solid #a77d34!important;box-shadow:none!important;}
+/* V16.14 · Acciones de archivo en azul institucional; no afecta otros botones. */
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button) {background:#15384d!important;background-color:#15384d!important;color:#fff!important;border:1px solid #15384d!important;box-shadow:none!important;min-height:40px!important;font-weight:700!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button) * {color:inherit!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button):hover {background:#24546d!important;background-color:#24546d!important;border-color:#24546d!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [class*="_toggle_visor"] button {background:#fff!important;background-color:#fff!important;color:#15384d!important;border:1px solid #c7d3db!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [class*="_toggle_visor"] button:hover {background:#eaf1f6!important;background-color:#eaf1f6!important;color:#15384d!important;border-color:#9bb4c4!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] :is([data-testid="stButton"] button,[data-testid="stDownloadButton"] button):focus-visible {outline:2px solid #52798e!important;outline-offset:2px;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stHorizontalBlock"] {flex-wrap:wrap!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] [data-testid="stColumn"] {min-width:0!important;}
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-list, :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-history {gap:4px!important;}
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-group {gap:5px!important;padding:3px 0!important;}
 :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) .setf-tte-related-row {padding:8px 9px!important;background:#f9fafb!important;border-radius:6px!important;gap:8px!important;}
