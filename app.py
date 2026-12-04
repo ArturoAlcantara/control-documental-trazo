@@ -6681,7 +6681,7 @@ def mostrar_documentos(oficio, titulo=True):
                 )
 
 
-def _documentos_relacionados_revision_tte(oficio):
+def _documentos_relacionados_revision_tte(oficio, *, vista_diferenciada=False):
     """Consulta de antecedentes y anexos de solo lectura para la Tte.
 
     Los datos proceden de la lectura de OFICIOS compartida por la bandeja;
@@ -6698,17 +6698,30 @@ def _documentos_relacionados_revision_tte(oficio):
             ("Anexos", "Anexo", "◇", "anexo"),
         ):
             documentos = leer_documentos(oficio.get(campo, ""), incluir_sin_enlace=(campo == "Antecedente"))
-            partes.append(f'<div class="setf-tte-related-group"><strong>{titulo} ({len(documentos)})</strong>')
+            if vista_diferenciada:
+                icono_grupo = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/></svg>'
+                               if campo == "Antecedente" else
+                               '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9 M7 15l7-7"/></svg>')
+                partes.append(f'<div class="setf13-linked-group {singular}"><div class="setf13-linked-title">{icono_grupo}<strong>{titulo} ({len(documentos)})</strong></div>')
+            else:
+                partes.append(f'<div class="setf-tte-related-group"><strong>{titulo} ({len(documentos)})</strong>')
             if not documentos:
-                partes.append(f'<div class="setf-tte-empty">Sin {titulo.lower()} vinculados.</div>')
+                clase_vacio = "setf13-linked-empty" if vista_diferenciada else "setf-tte-empty"
+                partes.append(f'<div class="{clase_vacio}">Sin {titulo.lower()} vinculados.</div>')
             for documento in documentos:
                 nombre_doc = html.escape(documento.get("nombre") or f"Documento {singular}")
                 enlace = documento.get("url", "")
                 accion = (f'<a class="setf-tte-open" href="{html.escape(enlace, quote=True)}" target="_blank" rel="noopener noreferrer">Abrir documento ↗</a>'
                           if enlace.startswith(("https://", "http://")) else '<span class="setf-tte-empty">Enlace pendiente</span>')
-                partes.append(f'<div class="setf-tte-related-row"><div class="setf-tte-related-name"><span aria-hidden="true">{icono}</span><span>{nombre_doc}</span></div>{accion}</div>')
+                if vista_diferenciada:
+                    tipo_doc = "Documento de referencia" if campo == "Antecedente" else "Archivo complementario"
+                    partes.append(f'<div class="setf13-linked-row"><div class="setf13-linked-file">{icono_grupo}'
+                                  f'<div><strong>{nombre_doc}</strong><small>{tipo_doc}</small></div></div>{accion}</div>')
+                else:
+                    partes.append(f'<div class="setf-tte-related-row"><div class="setf-tte-related-name"><span aria-hidden="true">{icono}</span><span>{nombre_doc}</span></div>{accion}</div>')
             partes.append('</div>')
-        st.markdown('<div class="setf-tte-related-list">' + ''.join(partes) + '</div>', unsafe_allow_html=True)
+        clase_lista = "setf13-linked" if vista_diferenciada else "setf-tte-related-list"
+        st.markdown(f'<div class="{clase_lista}">' + ''.join(partes) + '</div>', unsafe_allow_html=True)
         return
 
     st.markdown(
@@ -6830,10 +6843,9 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
                    + ". Los enlaces Word disponibles siguen activos.")
 
     if _area_activa_validada() == "setf":
-        # Una sola tabla HTML adaptable, sin widgets de expansión ni anchos rígidos.
-        partes = ['<div class="setf-tte-history" role="table" aria-label="Historial de versiones">',
-                  '<div class="setf-tte-history-head" role="row">' + ''.join(
-                      f'<span role="columnheader">{c}</span>' for c in ("Versión", "Documento", "Enviado por", "Fecha", "Acción")) + '</div>']
+        # V16.13 · secuencia vertical de versiones, sin expanders.
+        # Se preserva exactamente la selección del PDF o Word de cada versión.
+        partes = ['<ol class="setf13-history" aria-label="Versiones del oficio, de la más reciente a la más antigua">']
         for item in filas:
             n = int(item.get("Version") or 0)
             nombre = Path(str(item.get("Nombre") or "Documento Word")).name
@@ -6845,19 +6857,23 @@ def _tte_historial_versiones_tabla(folio, numero, numero_vigente, registro, clav
             url_word = (f"https://drive.google.com/file/d/{id_word}/view"
                         if re.fullmatch(r"[A-Za-z0-9_-]{10,}", id_word) else None)
             url = url_pdf or url_word
-            etiqueta = "Abrir documento ↗" if url_pdf else "Abrir Word ↗"
-            accion = (f'<a class="setf-tte-open" href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{etiqueta}</a>'
-                      if url else '<span class="setf-tte-empty">No disponible</span>')
+            etiqueta = "Ver versión" if url_pdf else "Ver Word"
+            icono_ver = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
+            accion = (f'<a class="setf13-version-open" href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer" aria-label="{etiqueta} V{n:02d} en Drive">{icono_ver}<span>{etiqueta}</span></a>'
+                      if url else '<span class="setf13-version-missing">No disponible</span>')
             nota = ('PDF histórico' if tipo_pdf == "historico" else ("Sin PDF asociado" if not url_pdf and url_word else ""))
-            clase = " vigente" if n == numero_vigente else ""
-            partes.append(f'<div class="setf-tte-history-row{clase}" role="row">'
-                          f'<div role="cell" class="setf-tte-history-version"><strong>V{n:02d}</strong><small>{"Vigente" if clase else "Anterior"}</small></div>'
-                          f'<div role="cell" class="setf-tte-history-name">{html.escape(nombre)}'
-                          + (f'<small>{html.escape(nota)}</small>' if nota else '') + '</div>'
-                          f'<div role="cell" class="setf-tte-history-user">{html.escape(remitente)}</div>'
-                          f'<div role="cell" class="setf-tte-history-date">{html.escape(fecha)}</div>'
-                          f'<div role="cell" class="setf-tte-history-action">{accion}</div></div>')
-        partes.append('</div>')
+            clase = " vigente" if n == int(numero_vigente) else ""
+            estado_version = "Versión vigente" if clase else "Versión anterior"
+            partes.append(f'<li class="setf13-version{clase}">'
+                          '<span class="setf13-version-node" aria-hidden="true"></span>'
+                          '<div class="setf13-version-body">'
+                          f'<div class="setf13-version-label"><strong>V{n:02d}</strong><span>{estado_version}</span></div>'
+                          '<div class="setf13-version-card"><div class="setf13-version-copy">'
+                          f'<strong class="setf13-version-name">{html.escape(nombre)}</strong>'
+                          f'<div class="setf13-version-meta"><span>{html.escape(fecha)}</span><span>Enviado por: {html.escape(remitente)}</span></div>'
+                          + (f'<small class="setf13-version-note">{html.escape(nota)}</small>' if nota else '')
+                          + f'</div>{accion}</div></div></li>')
+        partes.append('</ol>')
         st.markdown(''.join(partes), unsafe_allow_html=True)
         return
 
@@ -7550,13 +7566,12 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
 
             if es_setf:
                 with st.container(key=f"tte_doc_relacionados_{clave}"):
-                    st.markdown('<div class="setf12-section"><span aria-hidden="true">↗</span> Documentación vinculada</div>', unsafe_allow_html=True)
-                    _documentos_relacionados_revision_tte(oficio_relacionado)
+                    st.markdown('<div class="setf13-heading setf13-heading-linked"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z M3 10h18"/></svg><div><strong>Documentación vinculada</strong><small>Documentos de referencia del oficio</small></div></div>', unsafe_allow_html=True)
+                    _documentos_relacionados_revision_tte(oficio_relacionado, vista_diferenciada=True)
 
-            # Historial compacto en tabla. Los archivos de una versión se consultan
-            # solo si la Tte. pulsa "Abrir documento" en esa fila.
+            # Historial siempre visible; línea de tiempo únicamente en SETF.
             with st.container(key=f"tte_historial_panel_{clave}"):
-                st.markdown('<div class="setf12-section"><span aria-hidden="true">◷</span> Historial de versiones</div>' if es_setf else '<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>', unsafe_allow_html=True)
+                st.markdown('<div class="setf13-heading setf13-heading-history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7 M3 4v8h8 M12 7v5l4 2"/></svg><div><strong>Historial de versiones</strong><small>Evolución del documento en revisión</small></div></div>' if es_setf else '<div class="tte-section-bar"><span>▱</span> HISTORIAL DE VERSIONES</div>', unsafe_allow_html=True)
                 try:
                     _tte_historial_versiones_tabla(folio, numero, version, registro, clave)
                 except Exception as error:
@@ -8236,6 +8251,52 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
 @media(max-width:850px) {
  :is(#setf-v1612-reservado,.st-key-setf_tte_workspace) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-setf_tte_menu):has(> [data-testid="stColumn"] .st-key-setf_tte_detalle) {grid-template-columns:minmax(0,1fr)!important;}
 }
+
+/* V16.13 · Diferenciar archivos de apoyo y evolución del oficio. Solo ficha SETF. */
+.st-key-setf_tte_workspace .setf13-heading {display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:8px;box-sizing:border-box;min-width:0;max-width:100%;height:auto;line-height:1.4;}
+.st-key-setf_tte_workspace .setf13-heading>svg {flex:0 0 22px;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.st-key-setf_tte_workspace .setf13-heading>div {flex:1;min-width:0;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-heading strong {display:block;font-size:15px;font-weight:800;line-height:1.4;color:inherit!important;}
+.st-key-setf_tte_workspace .setf13-heading small {display:block;font-size:11.5px;line-height:1.45;margin-top:3px;color:inherit!important;opacity:.9;}
+.st-key-setf_tte_workspace .setf13-heading-linked {background:#f5efe2;color:#795b2a;border:1px solid #e7dac0;}
+.st-key-setf_tte_workspace .setf13-heading-history {background:linear-gradient(110deg,#15384d,#214d65);color:#fff;border:1px solid #193e54;}
+.st-key-setf_tte_workspace .setf13-heading-history>svg {color:#e2be76;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_doc_relacionados_"]:has(.setf13-heading-linked) {border-color:#d9c8a8!important;background:#fffdfa!important;}
+:is(#setf-v1612-reservado,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_historial_panel_"]:has(.setf13-heading-history) {border-color:#c2d0da!important;background:#fff!important;}
+.st-key-setf_tte_workspace .setf13-linked {display:grid;gap:11px;min-width:0;width:100%;box-sizing:border-box;}
+.st-key-setf_tte_workspace .setf13-linked-group {display:grid;gap:7px;min-width:0;padding:2px 0;}
+.st-key-setf_tte_workspace .setf13-linked-group+.setf13-linked-group {border-top:1px solid #e5ddce;padding-top:11px;}
+.st-key-setf_tte_workspace .setf13-linked-title {display:flex;align-items:center;gap:7px;color:#795b2a;font-size:13px;line-height:1.45;min-width:0;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-linked-title svg,.st-key-setf_tte_workspace .setf13-linked-file svg {width:17px;height:17px;flex:0 0 17px;fill:none;stroke:#a47c35;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.st-key-setf_tte_workspace .setf13-linked-row {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px 12px;padding:10px 11px;border:1px solid #e7dece;border-radius:8px;background:#fcfaf5;min-width:0;box-sizing:border-box;height:auto;}
+.st-key-setf_tte_workspace .setf13-linked-file {display:flex;align-items:flex-start;gap:8px;flex:1 1 160px;min-width:0;color:#324b59;}
+.st-key-setf_tte_workspace .setf13-linked-file>div {flex:1;min-width:0;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-linked-file strong,.st-key-setf_tte_workspace .setf13-version-name {display:block;font-size:13px;line-height:1.45;font-weight:700;overflow-wrap:anywhere;white-space:normal;}
+.st-key-setf_tte_workspace .setf13-linked-file small {display:block;font-size:11px;line-height:1.45;margin-top:3px;color:#806e50;}
+.st-key-setf_tte_workspace .setf13-linked-empty {border:1px dashed #e5ddcf;border-radius:7px;padding:8px 11px;background:#faf9f6;color:#746d60;font-size:12px;line-height:1.45;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-linked a.setf-tte-open {flex:0 1 auto;max-width:100%;color:#765a2b!important;border-color:#d9c7a3!important;}
+.st-key-setf_tte_workspace ol.setf13-history {display:flex;flex-direction:column;list-style:none!important;margin:0!important;padding:2px 0 0!important;min-width:0;width:100%;box-sizing:border-box;gap:0;}
+.st-key-setf_tte_workspace .setf13-version {position:relative;display:grid;grid-template-columns:16px minmax(0,1fr);gap:9px;min-width:0;list-style:none!important;margin:0!important;padding:0 0 11px!important;}
+.st-key-setf_tte_workspace .setf13-version:last-child {padding-bottom:0!important;}
+.st-key-setf_tte_workspace .setf13-version:not(:last-child)::before {content:"";position:absolute;top:11px;bottom:-10px;left:7px;width:2px;background:#d5dfe5;}
+.st-key-setf_tte_workspace .setf13-version-node {position:relative;z-index:1;width:12px;height:12px;box-sizing:border-box;border:2px solid #a9bbc8;background:#e3ebf0;border-radius:50%;margin:6px auto 0;}
+.st-key-setf_tte_workspace .setf13-version.vigente .setf13-version-node {background:#42815b;border-color:#42815b;box-shadow:0 0 0 3px #e5f1e9;}
+.st-key-setf_tte_workspace .setf13-version-body {min-width:0;}
+.st-key-setf_tte_workspace .setf13-version-label {display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;min-width:0;line-height:1.45;margin-bottom:5px;}
+.st-key-setf_tte_workspace .setf13-version-label strong {color:#244a61;font-size:13px;font-weight:850;}
+.st-key-setf_tte_workspace .setf13-version-label span {font-size:11px;color:#637786;line-height:1.45;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-version.vigente .setf13-version-label span {color:#316747;background:#e5f2e9;border:1px solid #c9dfd0;padding:2px 8px;border-radius:30px;font-weight:700;}
+.st-key-setf_tte_workspace .setf13-version-card {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px 12px;padding:9px 11px;border:1px solid #e0e7ec;border-radius:8px;background:#f5f7f9;box-sizing:border-box;min-width:0;height:auto;}
+.st-key-setf_tte_workspace .setf13-version.vigente .setf13-version-card {border-color:#c9dfd0;background:#edf5f0;}
+.st-key-setf_tte_workspace .setf13-version-copy {flex:1 1 165px;min-width:0;color:#203e52;}
+.st-key-setf_tte_workspace .setf13-version-meta {display:flex;flex-wrap:wrap;gap:2px 10px;font-size:11px;color:#546f7d;line-height:1.45;margin-top:4px;}
+.st-key-setf_tte_workspace .setf13-version-meta span {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-version-note,.st-key-setf_tte_workspace .setf13-version-missing {display:block;font-size:11px;line-height:1.45;color:#647987;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .setf13-version-note {margin-top:3px;}
+.st-key-setf_tte_workspace a.setf13-version-open {display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;min-height:34px;padding:6px 10px;box-sizing:border-box;border:1px solid #b8cbd8;border-radius:7px;background:#fff;color:#19455d!important;text-decoration:none!important;font-size:12px;font-weight:700;line-height:1.4;white-space:normal;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace a.setf13-version-open svg {width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.st-key-setf_tte_workspace a.setf13-version-open:hover {background:#e9f1f6;border-color:#7f9caf;}
+.st-key-setf_tte_workspace a.setf13-version-open:focus-visible {outline:2px solid #52798e;outline-offset:2px;}
     </style>""", unsafe_allow_html=True)
 
     with st.container(key="setf_tte_workspace"):
