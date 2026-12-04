@@ -7676,7 +7676,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
                         placeholder=("Puedes agregar una indicación para el trámite de firma..."
                                      if decision == "Autorizar para firma"
                                      else "Puedes describir los ajustes solicitados..."),
-                        key=f"tte_observaciones_{clave}", height=85,
+                        key=f"tte_observaciones_{clave}", height=110 if es_setf else 85,
                     )
                     archivo_tte = None
                     if decision == "Solicitar correcciones":
@@ -7735,7 +7735,7 @@ def _panel_revision_tte(registro, oficio_relacionado=None, *, posicion=None, tot
         if es_setf:
             st.markdown(
                 '<div class="tte-unico-footer"><strong>Fin del expediente</strong>'
-                f'<span>Folio {html.escape(folio or "Sin folio")} · V{version:02d} · Interfaz 16.17</span></div>',
+                f'<span>Folio {html.escape(folio or "Sin folio")} · V{version:02d} · Interfaz 16.19</span></div>',
                 unsafe_allow_html=True,
             )
         else:
@@ -8456,13 +8456,42 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
 :is(#setf17a,.st-key-setf_tte_workspace):is(#setf17b,.st-key-setf_tte_workspace):is(#setf17c,.st-key-setf_tte_workspace):is(#setf17d,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-tte_dictamen_panel_"] :is([data-testid="stTextArea"],[data-testid="stFileUploader"]) {margin-bottom:10px!important;}
 @container setf15-file (max-width:350px) { :is(#setf17a,.st-key-setf_tte_workspace):is(#setf17b,.st-key-setf_tte_workspace):is(#setf17c,.st-key-setf_tte_workspace):is(#setf17d,.st-key-setf_tte_workspace) .st-key-setf_tte_detalle [class*="st-key-tte_expediente_"]:has(.setf12-head) [class*="st-key-setf_tte_archivo_"] {min-height:0!important;} }
 
+
+/* V16.19 · Directorio de oficios. Tarjeta propia; el activo nunca es un botón deshabilitado. */
+.st-key-setf_tte_menu .setf19-head {display:flex;align-items:center;gap:10px;background:#14384e;border-radius:9px;padding:13px 12px;box-sizing:border-box;min-width:0;color:#fff;}
+.st-key-setf_tte_menu .setf19-head strong {color:#fff!important;font-size:15px;line-height:1.4;font-weight:750;overflow-wrap:anywhere;}
+.st-key-setf_tte_menu .setf19-head svg {flex:0 0 19px;color:#dfbf7f;}
+.st-key-setf_tte_menu .setf19-intro {padding:10px 2px 3px;font-size:12px;line-height:1.5;color:#526b79;overflow-wrap:anywhere;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [data-testid="stTextInput"] {margin:0!important;min-width:0!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [data-testid="stTextInput"] [data-baseweb="input"] {background:#f8fafb!important;border:1px solid #d5dfe4!important;border-radius:8px!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [data-testid="stTextInput"] input {min-height:42px!important;font-size:13px!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf19_item_"] {background:#fff!important;border:1px solid #d8e1e5!important;border-left:3px solid #b9c9d2!important;border-radius:10px!important;padding:13px!important;margin:0!important;min-width:0!important;width:100%!important;box-sizing:border-box!important;height:auto!important;max-height:none!important;box-shadow:none!important;overflow:visible!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf19_item_activo_"] {background:#fcf7eb!important;border-color:#c7a465!important;border-left:4px solid #b58d43!important;}
+.st-key-setf_tte_menu .setf19-card {display:flex;flex-direction:column;gap:9px;min-width:0;max-width:100%;box-sizing:border-box;text-align:left;line-height:1.5;overflow-wrap:anywhere;word-break:normal;white-space:normal;}
+.st-key-setf_tte_menu .setf19-top {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 8px;min-width:0;}
+.st-key-setf_tte_menu .setf19-folio {font-size:11px;color:#566d79;font-weight:700;line-height:1.5;min-width:0;}
+.st-key-setf_tte_menu .setf19-version {font-size:10.5px;line-height:1.5;color:#34576b;background:#eaf0f4;border:1px solid #d5e0e6;border-radius:5px;padding:2px 6px;max-width:100%;box-sizing:border-box;}
+.st-key-setf_tte_menu .setf19-title {font-size:14px;font-weight:800;line-height:1.45;color:#15384d!important;display:block;min-width:0;overflow-wrap:anywhere;}
+.st-key-setf_tte_menu .setf19-number {font-size:12px;line-height:1.5;color:#536b79;min-width:0;}
+.st-key-setf_tte_menu .setf19-status {display:flex;align-items:baseline;gap:6px;font-size:11px;line-height:1.5;color:#795a29;min-width:0;}
+.st-key-setf_tte_menu .setf19-status::before {content:"";width:7px;height:7px;border-radius:50%;background:#b58d43;flex:0 0 7px;align-self:center;}
+.st-key-setf_tte_menu .setf19-active {border-top:1px solid #e5d5b8;padding-top:9px;display:flex;gap:6px;align-items:baseline;font-size:11px;font-weight:750;line-height:1.5;color:#795a29;}
+.st-key-setf_tte_menu .setf19-release {color:#647987;font-size:10px;line-height:1.5;text-align:right;padding:2px 0;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf19_open_"] button {min-height:38px!important;height:auto!important;max-height:none!important;width:100%!important;box-sizing:border-box!important;padding:8px 10px!important;border:1px solid #bfd0da!important;background:#fff!important;color:#17394f!important;border-radius:7px!important;box-shadow:none!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf19_open_"] button:hover {background:#edf4f7!important;border-color:#8ba9ba!important;}
+.st-key-setf_tte_workspace .st-key-setf_tte_menu [class*="st-key-setf19_open_"] button :is(p,[data-testid="stMarkdownContainer"]) {background:transparent!important;color:inherit!important;margin:0!important;line-height:1.45!important;white-space:normal!important;}
+/* Ocultar solo la sugerencia de atajo dentro de comentarios de la Tte.; el submit sigue visible. */
+.st-key-setf_tte_workspace [class*="st-key-tte_dictamen_panel_"] [data-testid="stTextArea"] :is([data-testid="InputInstructions"],[data-testid="stInputInstructions"]) {display:none!important;}
+.st-key-setf_tte_workspace [class*="st-key-tte_dictamen_panel_"] [data-testid="stTextArea"] textarea {box-sizing:border-box!important;min-height:110px!important;line-height:1.5!important;padding:12px!important;}
+
     </style>""", unsafe_allow_html=True)
 
     with st.container(key="setf_tte_workspace"):
         menu, detalle = st.columns([1, 3.7], gap="small", vertical_alignment="top")
         with menu:
             with st.container(key="setf_tte_menu"):
-                st.markdown('<div class="setf-tte-menu-head"><span aria-hidden="true">▤</span> Seleccionar oficio</div>', unsafe_allow_html=True)
+                st.markdown('<div class="setf19-head"><svg aria-hidden="true" width="19" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h8"/></svg><strong>Oficios en revisión</strong></div>'
+                            '<div class="setf19-intro">Selecciona el expediente que deseas consultar.</div>', unsafe_allow_html=True)
                 # La notificación valida su destino; el filtro no debe ocultarlo.
                 if foco and anterior != objetivo and st.session_state.get("tte_busqueda_revision"):
                     st.session_state["tte_busqueda_revision"] = ""
@@ -8485,19 +8514,27 @@ html body :is(#setf-v1612-reservado,.stMainBlockContainer):has(.st-key-setf_tte_
                 for ident in visibles:
                     r, relacionado = entradas[ident]
                     asunto = str((relacionado or {}).get("Asunto") or r.get("Nombre") or "Sin asunto")
-                    def etiqueta_segura(valor):
-                        return re.sub(r'([\\`*_{}\[\]()#+!|<>~])', r'\\\1', " ".join(str(valor).split()))
                     elegido = ident == activo
                     codigo = hashlib.sha256(json.dumps(ident, ensure_ascii=False).encode()).hexdigest()[:24]
                     version = f"V{ident[3]:02d}" if ident[0] == "ordinario" else "Trámite directo"
-                    etiqueta = (f"**{etiqueta_segura(ident[2] or 'Sin número')}**\n\n"
-                                f"{etiqueta_segura(asunto)}\n\n"
-                                f"{'✓ ' if elegido else ''}Folio {etiqueta_segura(ident[1] or '—')} · {version}")
-                    if st.button(etiqueta, key=f"setf_tte_elegir_{'activo_' if elegido else 'otro_'}{codigo}",
-                                 use_container_width=True, disabled=elegido):
-                        cambiar_seleccion(ident)
-                        st.session_state.pop("setf_aviso_enfoque", None)
-                        st.rerun()
+                    estado = "Revisión de la Tte." if ident[0] == "ordinario" else "Trámite directo · por revisar"
+                    numero = ident[2] or "Sin número"
+                    numero_html = (f'<div class="setf19-number">{html.escape(numero)}</div>'
+                                   if normalizar_texto(numero) != normalizar_texto(asunto) else "")
+                    with st.container(key=f"setf19_item_{'activo_' if elegido else 'otro_'}{codigo}"):
+                        st.markdown(
+                            '<div class="setf19-card">'
+                            f'<div class="setf19-top"><span class="setf19-folio">Folio {html.escape(ident[1] or "—")}</span>'
+                            f'<span class="setf19-version">{html.escape(version)}</span></div>'
+                            f'<strong class="setf19-title">{html.escape(asunto)}</strong>{numero_html}'
+                            f'<div class="setf19-status">{html.escape(estado)}</div>'
+                            + ('<div class="setf19-active"><span aria-hidden="true">✓</span><span>En consulta</span></div>' if elegido else '')
+                            + '</div>', unsafe_allow_html=True)
+                        if not elegido and st.button("Ver oficio →", key=f"setf19_open_{codigo}", use_container_width=True):
+                            cambiar_seleccion(ident)
+                            st.session_state.pop("setf_aviso_enfoque", None)
+                            st.rerun()
+                st.markdown('<div class="setf19-release">Interfaz 16.19</div>', unsafe_allow_html=True)
         with detalle:
             with st.container(key="setf_tte_detalle"):
                 if activo is None:
@@ -11617,8 +11654,11 @@ def mostrar_mis_pendientes():
         f'<span class="pend-hero-illustration" style="background-image:url(\'{imagen_pendientes}\')" aria-hidden="true"></span>'
         if imagen_pendientes else ''
     )
+    es_setf_banner = _area_activa_validada() == "setf"
+    banner_inicio = '<div class="setf18-pend-hero-flow" style="display:flow-root;padding-bottom:18px;box-sizing:border-box">' if es_setf_banner else ''
+    banner_fin = '</div>' if es_setf_banner else ''
     st.markdown(_rotulos_area(f"""
-    <div class="pend-hero">
+    {banner_inicio}<div class="pend-hero">
       {ilustracion_pendientes}
       <div class="pend-hero-copy">
         <div class="pend-hero-kicker">MESA DE DISEÑO GEOMÉTRICO · CONTROL DOCUMENTAL</div>
@@ -11627,7 +11667,7 @@ def mostrar_mis_pendientes():
         <div class="pend-hero-line"></div>
       </div>
       <div class="pend-hero-track">TRAZO &nbsp; / &nbsp; ALINEAMIENTO &nbsp; / &nbsp; RASANTE</div>
-    </div>
+    </div>{banner_fin}
     """), unsafe_allow_html=True)
 
     registros = obtener_oficios()
@@ -11712,8 +11752,11 @@ def mostrar_mis_pendientes():
             "Por revisar" if puede_realizar_revision_final() else "Mis oficios"
         )
     bandeja_actual = st.session_state.pend_bandeja
-    st.markdown('<div class="pend-nav-head"><span>BANDEJAS DE TRABAJO</span><small>ACCESOS SEGÚN TU ROL</small></div>',
-                unsafe_allow_html=True)
+    bandejas_html = '<div class="pend-nav-head"><span>BANDEJAS DE TRABAJO</span><small>ACCESOS SEGÚN TU ROL</small></div>'
+    if es_setf_banner:
+        bandejas_html = ('<div class="setf18-pend-nav-flow" style="display:flow-root;padding:8px 0 12px;box-sizing:border-box">'
+                         + bandejas_html + '</div>')
+    st.markdown(bandejas_html, unsafe_allow_html=True)
     opciones_nav = [
         ("Mis oficios", "▤", "Expedientes asignados", "Consulta y seguimiento de tus oficios."),
         ("Por revisar", "▣", "Validación documental", "Revisa los documentos que esperan autorización."),
